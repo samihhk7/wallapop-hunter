@@ -5,8 +5,7 @@ import {
 } from 'recharts';
 import { supabase } from '../lib/supabase';
 import * as db from '../lib/db';
-// @ts-ignore
-import InvestmentTracker from '../components/tracker/InvestmentTracker';
+import EmpireSection from '../components/tracker/EmpireSection';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
@@ -1601,9 +1600,9 @@ const calculateMarketStatus = (prices: number[]) => {
                 </div>
             </div>
         ) : (
-            // 🅱️ EMPIRE MODE — Full Investment Tracker
-            <div className="flex-1 h-full overflow-y-auto bg-white">
-                <InvestmentTracker darkMode={false} />
+            // 🅱️ EMPIRE MODE — Investment Tracker
+            <div className="flex-1 h-full overflow-hidden">
+                <EmpireSection />
             </div>
         )}
 
