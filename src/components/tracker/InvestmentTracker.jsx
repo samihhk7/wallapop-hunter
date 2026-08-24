@@ -26,7 +26,7 @@ import Dashboard from './Dashboard';
 const initialSampleData = [];
 const sampleQuarters = [`${new Date().getFullYear()}-Q${Math.ceil((new Date().getMonth() + 1) / 3)}`];
 
-export default function InvestmentTracker({ darkMode = false }) {
+export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
   // Create a ref for sample data that can be updated
   const [sampleInvestmentData, setSampleInvestmentData] = useState(initialSampleData);
@@ -970,12 +970,12 @@ export default function InvestmentTracker({ darkMode = false }) {
       <div className={`p-4 rounded-lg shadow mb-6 transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
         <div className="flex justify-between items-center">
           <div>
-            <h1 className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>Investment Tracker</h1>
-            {isElectron && (
-              <p className="text-sm text-green-600 mt-1">
-                Auto-saving to: iCloud Drive/INVESTMENTSXMAIN.csv
-              </p>
-            )}
+            <div className="flex items-center gap-3">
+              {onBack && (
+                <button onClick={onBack} className="text-sm text-gray-400 hover:text-white transition">← Hunt</button>
+              )}
+              <h1 className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>Investment Tracker</h1>
+            </div>
           </div>
           <div className="flex items-center space-x-3">
             <button

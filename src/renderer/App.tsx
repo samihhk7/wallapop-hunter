@@ -5,7 +5,8 @@ import {
 } from 'recharts';
 import { supabase } from '../lib/supabase';
 import * as db from '../lib/db';
-import EmpireSection from '../components/tracker/EmpireSection';
+// @ts-ignore
+import InvestmentTracker from '../components/tracker/InvestmentTracker';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
@@ -1360,16 +1361,8 @@ const calculateMarketStatus = (prices: number[]) => {
 
       {/* 🏰 EMPIRE: full-screen overlay */}
       {activeSection === 'empire' && (
-        <div className="absolute inset-0 z-50 flex flex-col">
-          <div className="flex items-center gap-4 px-6 py-3 bg-slate-900 border-b border-slate-700 shrink-0">
-            <button onClick={() => setActiveSection('hunter')} className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition font-medium">
-              ← Back to Hunt
-            </button>
-            <h1 className="text-lg font-bold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-blue-400">The Empire</h1>
-          </div>
-          <div className="flex-1 overflow-hidden">
-            <EmpireSection />
-          </div>
+        <div className="absolute inset-0 z-50 overflow-auto">
+          <InvestmentTracker darkMode={true} onBack={() => setActiveSection('hunter')} />
         </div>
       )}
 
