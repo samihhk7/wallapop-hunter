@@ -282,6 +282,90 @@ export async function addVaultItem(item: any): Promise<{ success: boolean }> {
   return { success: !error };
 }
 
+export async function saveVaultItems(items: any[]): Promise<void> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return;
+
+  const toRow = (item: any) => ({
+    user_id: user.id,
+    id: item.id || undefined,
+    description: item.description || '',
+    date: item.date || '',
+    quarter: item.quarter || '',
+    units: parseInt(item.units) || 1,
+    purchase_price: parseFloat(item.purchasePrice) || 0,
+    parts: parseFloat(item.parts || item.partsPrice) || 0,
+    resell_price: parseFloat(item.resellPrice || item.expectedResellPrice) || 0,
+    profit: parseFloat(item.profit) || 0,
+    status: item.status || 'Pending',
+    wallapop_url: item.wallapopUrl || item.url || null,
+    notes: item.notes || null,
+    updated_at: new Date().toISOString(),
+  });
+
+  const rows = items.map(toRow);
+  for (let i = 0; i < rows.length; i += 50) {
+    const batch = rows.slice(i, i + 50);
+    const { error } = await supabase
+      .from('vault_items')
+      .upsert(batch, { onConflict: 'id' });
+    if (error) console.error('saveVaultItems', error);
+  }
+}
+
+export async function insertVaultItem(item: any): Promise<any> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  const { data, error } = await supabase.from('vault_items').insert({
+    user_id: user.id,
+    description: item.description || '',
+    date: item.date || '',
+    quarter: item.quarter || '',
+    units: parseInt(item.units) || 1,
+    purchase_price: parseFloat(item.purchasePrice) || 0,
+    parts: parseFloat(item.parts || item.partsPrice) || 0,
+    resell_price: parseFloat(item.resellPrice || item.expectedResellPrice) || 0,
+    profit: parseFloat(item.profit) || 0,
+    status: item.status || 'Pending',
+    wallapop_url: item.wallapopUrl || null,
+    notes: item.notes || null,
+  }).select().single();
+  if (error) { console.error('insertVaultItem', error); return null; }
+  return { ...item, id: data?.id };
+}
+
+export async function updateVaultItem(id: string, updates: any): Promise<void> {
+  const patch: any = { updated_at: new Date().toISOString() };
+  if (updates.description !== undefined) patch.description = updates.description;
+  if (updates.date !== undefined) patch.date = updates.date;
+  if (updates.quarter !== undefined) patch.quarter = updates.quarter;
+  if (updates.units !== undefined) patch.units = parseInt(updates.units) || 1;
+  if (updates.purchasePrice !== undefined) patch.purchase_price = parseFloat(updates.purchasePrice) || 0;
+  if (updates.parts !== undefined) patch.parts = parseFloat(updates.parts) || 0;
+  if (updates.partsPrice !== undefined) patch.parts = parseFloat(updates.partsPrice) || 0;
+  if (updates.resellPrice !== undefined) patch.resell_price = parseFloat(updates.resellPrice) || 0;
+  if (updates.expectedResellPrice !== undefined) patch.resell_price = parseFloat(updates.expectedResellPrice) || 0;
+  if (updates.profit !== undefined) patch.profit = parseFloat(updates.profit) || 0;
+  if (updates.status !== undefined) patch.status = updates.status;
+  if (updates.notes !== undefined) patch.notes = updates.notes;
+
+  const { error } = await supabase.from('vault_items').update(patch).eq('id', id);
+  if (error) console.error('updateVaultItem', error);
+}
+
+export async function deleteVaultItem(id: string): Promise<void> {
+  const { error } = await supabase.from('vault_items').delete().eq('id', id);
+  if (error) console.error('deleteVaultItem', error);
+}
+
+export async function deleteAllVaultItems(): Promise<void> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return;
+  const { error } = await supabase.from('vault_items').delete().eq('user_id', user.id);
+  if (error) console.error('deleteAllVaultItems', error);
+}
+
 // ─── USER SETTINGS ───────────────────────────────────────────
 
 export async function loadUserSettings(): Promise<Partial<UserSettings>> {

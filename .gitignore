@@ -18,7 +18,8 @@ dist-electron
 # Environment variables (never commit these)
 .env
 .env.local
-server/.env
+# server/.env is deployed to Railway — keep out of git via .gitignore on server side
+# server/.env
 
 # Editor directories and files
 .vscode/*

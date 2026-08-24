@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import puppeteer from 'puppeteer';
@@ -220,6 +221,70 @@ app.get('/api/scrape', auth, async (req, res) => {
     activeBrowsers.delete(userId);
     try { await browser?.close(); } catch { /* ignore */ }
     fail(error.message || 'Scrape failed');
+  }
+});
+
+// -------------------------------------------------------
+// SCRAPE SIMPLE (JSON response for Investment Tracker)
+// -------------------------------------------------------
+app.get('/api/scrape-simple', auth, async (req, res) => {
+  const { keyword, minPrice, maxPrice, depth } = req.query;
+  const scrolls = parseInt(depth) || 2;
+  const userId = req.userId;
+
+  let browser;
+  try {
+    browser = await puppeteer.launch({
+      headless: 'new',
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+    });
+    activeBrowsers.set(userId, browser);
+
+    const page = await browser.newPage();
+    await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36');
+    await page.setRequestInterception(true);
+    page.on('request', (r) => {
+      if (['font', 'image', 'media', 'stylesheet'].includes(r.resourceType())) r.abort();
+      else r.continue();
+    });
+
+    let url = `https://es.wallapop.com/app/search?keywords=${encodeURIComponent(keyword)}&filters_source=search_box&order_by=newest`;
+    if (minPrice) url += `&min_sale_price=${minPrice}`;
+    if (maxPrice) url += `&max_sale_price=${maxPrice}`;
+
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    try { const btn = await page.waitForSelector('#onetrust-accept-btn-handler', { timeout: 2000 }); if (btn) await btn.click(); } catch (_) {}
+
+    for (let i = 0; i < scrolls; i++) {
+      await page.evaluate(() => window.scrollBy(0, document.body.scrollHeight));
+      await sleep(700, 1100);
+    }
+
+    try { await page.waitForSelector('a[href*="/item/"]', { timeout: 3000 }); } catch (_) {}
+
+    const results = await page.evaluate(() => {
+      return Array.from(document.querySelectorAll('a[href*="/item/"]')).map(card => {
+        const titleEl = card.querySelector('h3') || card.querySelector('[class*="ItemCard__title"]');
+        const priceEl = card.querySelector('[class*="ItemCard__price"]');
+        const imgEl = card.querySelector('img');
+        const lines = card.innerText?.split('\n').filter(t => t.trim()) || [];
+        return {
+          title: titleEl?.innerText?.trim() || lines.find(t => !t.includes('€') && t.length > 3) || 'No Title',
+          price: priceEl?.innerText?.trim() || lines.find(t => t.includes('€')) || '0 €',
+          image: imgEl?.getAttribute('src') || '',
+          url: card.href,
+          marketplace: 'wallapop',
+        };
+      });
+    });
+
+    activeBrowsers.delete(userId);
+    setTimeout(() => browser.close().catch(() => {}), 500);
+    res.json({ count: results.length, results });
+  } catch (error) {
+    activeBrowsers.delete(userId);
+    try { await browser?.close(); } catch { /* ignore */ }
+    res.status(500).json({ error: error.message });
   }
 });
 

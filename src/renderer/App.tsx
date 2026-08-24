@@ -5,8 +5,8 @@ import {
 } from 'recharts';
 import { supabase } from '../lib/supabase';
 import * as db from '../lib/db';
-import Dashboard from '../components/vault/Dashboard';
-import StockOverview from '../components/vault/StockOverview';
+// @ts-ignore
+import InvestmentTracker from '../components/tracker/InvestmentTracker';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
@@ -111,7 +111,6 @@ function App() {
   const [visitedUrls, setVisitedUrls] = useState<Set<string>>(new Set());
   // Toggle between 'hunter' (Scraping) and 'empire' (CRM/Vault)
   const [activeSection, setActiveSection] = useState<'hunter' | 'empire'>('hunter');
-  const [vaultItems, setVaultItems] = useState<any[]>([]);
   // 1. Add these refs to track what is being dragged
 const dragItem = useRef<number | null>(null);
 const dragOverItem = useRef<number | null>(null);
@@ -297,12 +296,7 @@ const [activeTabId, setActiveTabId] = useState('1');
   // Keep it updated every time state changes
   useEffect(() => { searchTabsRef.current = searchTabs; }, [searchTabs]);
 
-  // LOAD VAULT DATA
-  useEffect(() => {
-    if (activeSection === 'empire') {
-      db.loadVaultItems().then(setVaultItems);
-    }
-  }, [activeSection]);
+  // Vault data is now managed entirely inside InvestmentTracker component
 // Helper to get active tab
 const currentSearchTab = searchTabs.find(t => t.id === activeTabId) || searchTabs[0];
 // 🌉 BRIDGE: This makes the rest of your UI work without rewriting everything
@@ -1607,46 +1601,9 @@ const calculateMarketStatus = (prices: number[]) => {
                 </div>
             </div>
         ) : (
-            // 🅱️ EMPIRE MODE: PIPELINE & VAULT
-            <div className="flex-1 h-full overflow-y-auto bg-slate-900 scrollbar-thin scrollbar-thumb-slate-700">
-                <div className="max-w-7xl mx-auto p-6 space-y-8">
-
-                    {/* 1. STOCK OVERVIEW (Top Cards) */}
-                    <div className="bg-slate-800 rounded-2xl border border-slate-700 overflow-hidden shadow-xl">
-                         <StockOverview investments={vaultItems} />
-                    </div>
-
-                    {/* 2. MAIN DASHBOARD (Charts) */}
-                    <div className="bg-slate-800 rounded-2xl border border-slate-700 overflow-hidden shadow-xl">
-                        <Dashboard 
-                            // ✅ PASS REAL DATA HERE
-                            investments={vaultItems} 
-                            
-                            // ✅ PASS CALCULATOR FUNCTION (Required by your Dashboard.jsx)
-                            calculateTotalSummary={() => {
-                                if (!vaultItems || vaultItems.length === 0) return {
-                                    totalInvested: 0, totalItems: 0, totalUnits: 0,
-                                    totalValue: 0, actualProfit: 0, totalProfit: 0, soldUnits: 0
-                                };
-
-                                const getValue = (item: any, key: string) => parseFloat(item[key]) || 0;
-                                const getUnits = (item: any) => parseInt(item.units) || 1;
-
-                                return {
-                                    totalInvested: vaultItems.reduce((acc, i) => acc + (getValue(i, 'purchasePrice') + getValue(i, 'parts')) * getUnits(i), 0),
-                                    totalItems: vaultItems.length,
-                                    totalUnits: vaultItems.reduce((acc, i) => acc + getUnits(i), 0),
-                                    totalValue: vaultItems.reduce((acc, i) => acc + getValue(i, 'resellPrice') * getUnits(i), 0),
-                                    actualProfit: vaultItems.filter(i => (i.status||'').toLowerCase() === 'sold').reduce((acc, i) => acc + getValue(i, 'profit') * getUnits(i), 0),
-                                    totalProfit: vaultItems.reduce((acc, i) => acc + getValue(i, 'profit') * getUnits(i), 0),
-                                    soldUnits: vaultItems.filter(i => (i.status||'').toLowerCase() === 'sold').reduce((acc, i) => acc + getUnits(i), 0)
-                                };
-                            }}
-                            
-                            goBack={() => setActiveSection('hunter')}
-                        />
-                    </div>
-                </div>
+            // 🅱️ EMPIRE MODE — Full Investment Tracker
+            <div className="flex-1 h-full overflow-y-auto bg-white">
+                <InvestmentTracker darkMode={false} />
             </div>
         )}
 
@@ -1718,19 +1675,6 @@ const calculateMarketStatus = (prices: number[]) => {
       {/* --- MAIN CONTENT --- */}
       <div className="flex-1 flex flex-col h-screen overflow-hidden bg-slate-900 relative">
 
-      {/* 🏰 EMPIRE OVERLAY: If active, cover the screen with Dashboard */}
-        {activeSection === 'empire' && (
-            <div className="absolute inset-0 z-[100] bg-slate-900 overflow-y-auto">
-                <Dashboard 
-                    investments={[]} 
-                    calculateTotalSummary={() => ({
-                        totalInvested: 0, totalItems: 0, totalUnits: 0,
-                        totalValue: 0, actualProfit: 0, totalProfit: 0, soldUnits: 0
-                    })} 
-                    goBack={() => setActiveSection('hunter')}
-                />
-            </div>
-        )}  
          {/* 🛫 ATC CONTROL TOWER */}
 <div className={`px-4 py-3 border-b border-slate-700 transition ${
   runwayStatus === 'active' 
