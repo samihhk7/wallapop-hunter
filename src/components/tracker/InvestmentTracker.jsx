@@ -1666,7 +1666,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
           }`}>
           <div className="flex items-center">
             <Save className="h-4 w-4 mr-1" />
-            {isElectron ? 'Auto-saved to OneDrive CSV' : 'Data saved locally'}
+            {'✓ Saved to cloud'}
           </div>
         </div>
       )}
