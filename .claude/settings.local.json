@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rm \"/Users/samih/Documents/wallapop-hunter copy 2/src/main/scraper.ts\")",
+      "Bash(rmdir \"/Users/samih/Documents/wallapop-hunter copy 2/src/main\")",
+      "Bash(npm install *)",
+      "Bash(node -e \"import\\('p-limit'\\).then\\(m => console.log\\('p-limit ok, version:', m.default.toString\\(\\).slice\\(0,50\\)\\)\\)\")",
+      "Bash(npx tsc *)",
+      "Bash(git --version)",
+      "Bash(git rm *)",
+      "Bash(git add *)",
+      "Bash(git reset *)"
+    ]
+  }
+}
