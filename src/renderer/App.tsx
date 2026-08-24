@@ -685,7 +685,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
     };
 
     init();
-    if (Notification.permission !== 'granted') Notification.requestPermission();
+    if (typeof Notification !== 'undefined' && Notification.permission !== 'granted') Notification.requestPermission();
   }, []);
 
   // --- SUPABASE SAVES (debounced to avoid flooding the API) ---
@@ -3358,7 +3358,7 @@ const calculateMarketStatus = (prices: number[]) => {
                    <div>
                        <h4 className="text-sm font-bold text-slate-400 uppercase mb-2">System Actions</h4>
                        <div className="flex gap-4">
-                           <button onClick={() => new Notification("Test", {body: "Notifications are working!"})} className="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg text-sm font-bold transition">🔔 Test Notification</button>
+                           <button onClick={() => typeof Notification !== 'undefined' && new Notification("Test", {body: "Notifications are working!"})} className="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg text-sm font-bold transition">🔔 Test Notification</button>
                            <button onClick={() => { localStorage.clear(); window.location.reload(); }} className="bg-red-900/30 hover:bg-red-900/50 text-red-400 border border-red-900/50 px-4 py-2 rounded-lg text-sm font-bold transition">⚠ Factory Reset</button>
                        </div>
                    </div>
