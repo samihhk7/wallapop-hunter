@@ -85,22 +85,26 @@ app.get('/api/scrape', auth, async (req, res) => {
         });
         if (!apiResp.ok) break;
         const data = await apiResp.json();
-        const items = (data.search_objects || []).map(obj => ({
-          title: obj.title || 'No Title',
-          price: obj.price ? `${obj.price} €` : '0 €',
-          image: obj.image?.original_url || obj.image?.resized_urls?.url_500 || '',
-          url: `https://es.wallapop.com/item/${obj.id}`,
-          views: obj.stats?.views || 0,
-          likes: obj.stats?.favorites || 0,
-          is_hot: false,
-          is_reserved: obj.flags?.is_reserved || false,
-          time_ago: obj.published_date || '',
-          minutes_ago: 999999,
-          description: obj.description || '',
-          sellerName: obj.user?.name || 'Unknown',
-          sellerRating: obj.user?.stats?.avg_rating || 0,
-          sellerReviews: obj.user?.stats?.reviews || 0,
-        }));
+        const items = (data.search_objects || []).map(obj => {
+          let priceVal = obj.price || obj.sales_price || obj.sale_price || 0;
+          if (typeof priceVal === 'number' && priceVal > 100) priceVal = Math.round(priceVal / 100);
+          return {
+            title: obj.title || 'No Title',
+            price: priceVal ? `${priceVal} €` : 'No price',
+            image: obj.image?.original_url || obj.image?.resized_urls?.url_500 || '',
+            url: `https://es.wallapop.com/item/${obj.id}`,
+            views: obj.stats?.views || 0,
+            likes: obj.stats?.favorites || 0,
+            is_hot: false,
+            is_reserved: obj.flags?.is_reserved || false,
+            time_ago: obj.published_date || '',
+            minutes_ago: 999999,
+            description: obj.description || '',
+            sellerName: obj.user?.name || 'Unknown',
+            sellerRating: obj.user?.stats?.avg_rating || 0,
+            sellerReviews: obj.user?.stats?.reviews || 0,
+          };
+        });
         rawResults.push(...items);
         progress(`Fetched page ${page + 1}/${maxPages}...`, 10 + (page / maxPages) * 20);
         if (items.length < pageSize) break;
@@ -228,13 +232,17 @@ app.get('/api/scrape-simple', auth, async (req, res) => {
       });
       if (!apiResp.ok) break;
       const data = await apiResp.json();
-      const items = (data.search_objects || []).map(obj => ({
-        title: obj.title || 'No Title',
-        price: obj.price ? `${obj.price} €` : '0 €',
-        image: obj.image?.original_url || obj.image?.resized_urls?.url_500 || '',
-        url: `https://es.wallapop.com/item/${obj.id}`,
-        marketplace: 'wallapop',
-      }));
+      const items = (data.search_objects || []).map(obj => {
+        let priceVal = obj.price || obj.sales_price || obj.sale_price || 0;
+        if (typeof priceVal === 'number' && priceVal > 100) priceVal = Math.round(priceVal / 100);
+        return {
+          title: obj.title || 'No Title',
+          price: priceVal ? `${priceVal} €` : 'No price',
+          image: obj.image?.original_url || obj.image?.resized_urls?.url_500 || '',
+          url: `https://es.wallapop.com/item/${obj.id}`,
+          marketplace: 'wallapop',
+        };
+      });
       results.push(...items);
       if (items.length < 30) break;
     }
