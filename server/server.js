@@ -84,19 +84,14 @@ app.get('/api/scrape', auth, async (req, res) => {
       await Promise.all(finalResults.map(item => limit(async () => {
         if (scanState.cancelled) return;
         try {
-          const detail = await fetchWallapopItemDetail(item.id);
+          const detail = await fetchWallapopItemPage(item.url);
           if (detail) {
-            item.views = detail.counters?.views || 0;
-            item.likes = detail.counters?.favorites || 0;
-            if (detail.description?.original) item.description = detail.description.original;
-            if (detail.user?.id) {
-              const seller = await fetchWallapopSeller(detail.user.id);
-              if (seller) {
-                item.sellerName = seller.name || 'Unknown';
-                item.sellerRating = seller.rating || 0;
-                item.sellerReviews = seller.reviews || 0;
-              }
-            }
+            item.views = detail.views;
+            item.likes = detail.likes;
+            item.is_reserved = detail.isReserved;
+            item.sellerName = detail.sellerName;
+            item.sellerRating = detail.sellerRating;
+            item.sellerReviews = detail.sellerReviews;
             if (item.views > 50 || item.likes > 3 || item.is_reserved) item.is_hot = true;
           }
         } catch (e) {
@@ -191,28 +186,37 @@ function mapWallapopItem(obj) {
   };
 }
 
-// Item detail carries live view/favorite counters that the search results don't.
-async function fetchWallapopItemDetail(itemId) {
-  const resp = await fetch(`https://api.wallapop.com/api/v3/items/${itemId}`, { headers: WALLAPOP_HEADERS });
+// The JSON REST API (api.wallapop.com/api/v3/items/{id}) doesn't expose reservation
+// status at all. The actual item page does, embedded in its Next.js __NEXT_DATA__ blob —
+// and unlike Puppeteer navigation, a plain HTML GET here isn't CDN-blocked. This one
+// fetch replaces what used to be three separate REST calls (item + seller + seller stats).
+const NEXT_DATA_RE = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/;
+
+async function fetchWallapopItemPage(url) {
+  const resp = await fetch(url, { headers: WALLAPOP_HEADERS });
   if (!resp.ok) return null;
-  return resp.json();
-}
+  const html = await resp.text();
+  const match = html.match(NEXT_DATA_RE);
+  if (!match) return null;
 
-// Seller name/rating live on two separate endpoints keyed by the seller's user id.
-async function fetchWallapopSeller(userId) {
-  const [profileResp, statsResp] = await Promise.all([
-    fetch(`https://api.wallapop.com/api/v3/users/${userId}`, { headers: WALLAPOP_HEADERS }),
-    fetch(`https://api.wallapop.com/api/v3/users/${userId}/stats`, { headers: WALLAPOP_HEADERS }),
-  ]);
+  let data;
+  try {
+    data = JSON.parse(match[1]);
+  } catch {
+    return null;
+  }
 
-  const profile = profileResp.ok ? await profileResp.json() : null;
-  const stats = statsResp.ok ? await statsResp.json() : null;
-  const reviews = stats?.counters?.find(c => c.type === 'reviews')?.value || 0;
+  const item = data?.props?.pageProps?.item;
+  const seller = data?.props?.pageProps?.itemSeller;
+  if (!item) return null;
 
   return {
-    name: profile?.micro_name || 'Unknown',
-    rating: stats?.rating_average || 0,
-    reviews,
+    views: item.views || 0,
+    likes: item.favorites || 0,
+    isReserved: !!item.flags?.reserved,
+    sellerName: seller?.microName || 'Unknown',
+    sellerRating: seller?.stats?.ratingAverage || 0,
+    sellerReviews: seller?.stats?.counters?.reviews || 0,
   };
 }
 
@@ -286,11 +290,17 @@ async function scrapeWallapop({ keyword, minPrice, maxPrice, sortBy, maxPages, o
 //
 // Split in two tiers:
 // - ANYWHERE: phrases that only ever describe an accessory/part, safe to match anywhere
-//   in the title (e.g. "para piezas", "compatible con").
+//   in the title (e.g. "tarjeta sim", "compatible con").
 // - LEADING: generic nouns (funda, cargador, cable...) that genuine device listings also
 //   use in passing ("...incluye cargador original"). Only counted as an accessory signal
 //   when they appear near the START of the title, since accessory listings are titled
 //   "Cargador MacBook Pro..." while devices lead with the device name.
+//
+// Deliberately NOT excluded: "para piezas" / "de piezas" / bare "repuesto" — these mean
+// the DEVICE ITSELF is being sold broken, for parts/repair, which is still the device
+// (and something people specifically shop for), not an accessory. Only compound phrases
+// naming a specific replacement component ("pantalla de repuesto", "pieza de repuesto")
+// are treated as accessories.
 const ACCESSORY_KEYWORDS_ANYWHERE = [
   'cristal templado', 'vidrio templado', 'mica',
   'bateria externa', 'batería externa', 'power bank', 'powerbank',
@@ -298,7 +308,7 @@ const ACCESSORY_KEYWORDS_ANYWHERE = [
   'teclado inalambrico', 'teclado inalámbrico', 'teclado bluetooth', 'funda teclado',
   'alfombrilla', 'mousepad',
   'tarjeta sim', 'tarjeta micro sd', 'microsd', 'memoria sd', 'lector de tarjetas',
-  'repuesto', 'repuestos', 'pieza de repuesto', 'piezas de repuesto', 'para piezas', 'de piezas',
+  'pieza de repuesto', 'piezas de repuesto',
   'flex de carga', 'conector de carga', 'trackpad de repuesto', 'bisagra', 'bisagras',
   'pantalla de repuesto', 'pantalla para', 'display para', 'bateria para', 'batería para',
   'para iphone', 'para macbook', 'para móvil', 'para movil', 'para telefono', 'para teléfono',
