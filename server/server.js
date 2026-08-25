@@ -267,5 +267,73 @@ async function scrapeWallapop({ keyword, minPrice, maxPrice, sortBy, maxPages, o
     nextPageToken = result.nextPage;
   }
 
+  // Accessories/parts (cases, chargers, screen protectors, spare parts...) skew price
+  // stats badly when someone's searching for the device itself. Skip the filter if the
+  // search is clearly FOR an accessory in the first place (e.g. "funda iphone 13").
+  if (!isAccessorySearch(keyword)) {
+    return rawResults.filter(item => !isAccessoryListing(item.title));
+  }
   return rawResults;
+}
+
+// -------------------------------------------------------
+// ACCESSORY / SPARE-PART FILTER
+// -------------------------------------------------------
+// Spanish (and a few English) marketplace terms that reliably mean "this listing is an
+// accessory or spare part", not the device itself. Kept to unambiguous terms — things
+// like a bare "pantalla" (screen) are deliberately excluded since a phone listed with a
+// cracked screen legitimately has that word in its title too.
+//
+// Split in two tiers:
+// - ANYWHERE: phrases that only ever describe an accessory/part, safe to match anywhere
+//   in the title (e.g. "para piezas", "compatible con").
+// - LEADING: generic nouns (funda, cargador, cable...) that genuine device listings also
+//   use in passing ("...incluye cargador original"). Only counted as an accessory signal
+//   when they appear near the START of the title, since accessory listings are titled
+//   "Cargador MacBook Pro..." while devices lead with the device name.
+const ACCESSORY_KEYWORDS_ANYWHERE = [
+  'cristal templado', 'vidrio templado', 'mica',
+  'bateria externa', 'batería externa', 'power bank', 'powerbank',
+  'funda de transporte', 'raton inalambrico', 'ratón inalámbrico',
+  'teclado inalambrico', 'teclado inalámbrico', 'teclado bluetooth', 'funda teclado',
+  'alfombrilla', 'mousepad',
+  'tarjeta sim', 'tarjeta micro sd', 'microsd', 'memoria sd', 'lector de tarjetas',
+  'repuesto', 'repuestos', 'pieza de repuesto', 'piezas de repuesto', 'para piezas', 'de piezas',
+  'flex de carga', 'conector de carga', 'trackpad de repuesto', 'bisagra', 'bisagras',
+  'pantalla de repuesto', 'pantalla para', 'display para', 'bateria para', 'batería para',
+  'para iphone', 'para macbook', 'para móvil', 'para movil', 'para telefono', 'para teléfono',
+  'para portatil', 'para portátil', 'para ipad', 'para samsung', 'para tablet',
+  'compatible con', 'compatible iphone', 'compatible macbook',
+];
+const ACCESSORY_KEYWORDS_LEADING = [
+  'funda', 'fundas', 'carcasa', 'carcasas', 'protector', 'protectores', 'templado',
+  'cargador', 'cargadores', 'cable', 'cables', 'adaptador', 'adaptadores',
+  'auriculares', 'audifonos', 'audífonos', 'cascos',
+  'soporte', 'soportes', 'correa', 'correas', 'mochila', 'maletin', 'maletín',
+];
+// How far into the title a "leading" keyword may start and still count.
+const LEADING_WINDOW = 20;
+
+const WORD_CHARS = 'a-z0-9áéíóúüñ';
+function buildPattern(kw) {
+  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
+  return new RegExp(`(?:^|[^${WORD_CHARS}])(${escaped})(?:$|[^${WORD_CHARS}])`, 'i');
+}
+// Word-boundary matchers, not plain .includes() — a naive substring check flags
+// "impeCABLE" as containing "cable". Treats letters/digits/Spanish accents as word chars.
+const ANYWHERE_PATTERNS = ACCESSORY_KEYWORDS_ANYWHERE.map(buildPattern);
+const LEADING_PATTERNS = ACCESSORY_KEYWORDS_LEADING.map(buildPattern);
+
+function isAccessoryListing(title) {
+  const t = (title || '').toLowerCase();
+  if (ANYWHERE_PATTERNS.some(re => re.test(t))) return true;
+  return LEADING_PATTERNS.some(re => {
+    const m = re.exec(t);
+    return m && m.index < LEADING_WINDOW;
+  });
+}
+
+function isAccessorySearch(keyword) {
+  const kw = (keyword || '').toLowerCase();
+  return ANYWHERE_PATTERNS.some(re => re.test(kw)) || LEADING_PATTERNS.some(re => re.test(kw));
 }
