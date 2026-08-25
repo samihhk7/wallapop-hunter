@@ -126,6 +126,10 @@ function App() {
   const [mobileResults, setMobileResults] = useState<any[]>([]);
   const [mobileError, setMobileError] = useState('');
   const [mobileRecentSearches, setMobileRecentSearches] = useState<string[]>([]);
+  const [mobileMinPrice, setMobileMinPrice] = useState('');
+  const [mobileMaxPrice, setMobileMaxPrice] = useState('');
+  const [mobileSortKey, setMobileSortKey] = useState<'score' | 'price_asc' | 'price_desc' | 'newest' | 'views'>('score');
+  const [mobileReservedOnly, setMobileReservedOnly] = useState(false);
   // 1. Add these refs to track what is being dragged
 const dragItem = useRef<number | null>(null);
 const dragOverItem = useRef<number | null>(null);
@@ -1273,8 +1277,8 @@ const calculateMarketStatus = (prices: number[]) => {
         name: 'Quick Search',
         keyword: kw,
         mustInclude: '',
-        minPrice: '',
-        maxPrice: '',
+        minPrice: mobileMinPrice,
+        maxPrice: mobileMaxPrice,
         depth: 1,
         deepScan: mobileDeepScan,
         searchMode: 'relevance',
@@ -1293,6 +1297,50 @@ const calculateMarketStatus = (prices: number[]) => {
       setMobileSearching(false);
     }
   };
+
+  // Sort/filter the quick-search results client-side (no re-fetch needed)
+  const mobileDisplayedResults = useMemo(() => {
+    let list = mobileReservedOnly ? mobileResults.filter(i => i.is_reserved) : mobileResults;
+    list = [...list];
+    switch (mobileSortKey) {
+      case 'price_asc': list.sort((a, b) => (a.cleanPrice || 0) - (b.cleanPrice || 0)); break;
+      case 'price_desc': list.sort((a, b) => (b.cleanPrice || 0) - (a.cleanPrice || 0)); break;
+      case 'newest': list.sort((a, b) => (a.minutes_ago ?? 999999) - (b.minutes_ago ?? 999999)); break;
+      case 'views': list.sort((a, b) => (b.views || 0) - (a.views || 0)); break;
+      default: list.sort((a, b) => (b.hunterScore || 0) - (a.hunterScore || 0));
+    }
+    return list;
+  }, [mobileResults, mobileSortKey, mobileReservedOnly]);
+
+  // Condensed version of the desktop "Intel" tab, scoped to the quick-search result set
+  const mobileIntel = useMemo(() => {
+    if (mobileResults.length === 0) return null;
+    const prices = mobileResults.map(i => i.cleanPrice || 0).filter(p => p > 0);
+    if (prices.length === 0) return null;
+    prices.sort((a, b) => a - b);
+    const mid = Math.floor(prices.length / 2);
+    const median = prices.length % 2 !== 0 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2;
+    const reservedItems = mobileResults.filter(i => i.is_reserved);
+    const reservedAvg = reservedItems.length > 0
+      ? reservedItems.reduce((a, b) => a + (b.cleanPrice || 0), 0) / reservedItems.length
+      : 0;
+    const marketStatus = calculateMarketStatus(prices);
+    const productType = detectProductType(mobileKeyword);
+    const variants = extractVariants(mobileResults, productType) as any[];
+    const avgPrice = prices.reduce((a, b) => a + b, 0) / prices.length;
+    const cheapCount = mobileResults.filter(i => (i.cleanPrice || 0) > 0 && (i.cleanPrice || 0) < avgPrice * 0.8).length;
+    const hotCount = mobileResults.filter(i => i.is_hot).length;
+    return {
+      median,
+      best: prices[0],
+      reservedItems,
+      reservedAvg,
+      marketStatus,
+      variants: variants.sort((a, b) => b.items.length - a.items.length),
+      cheapCount,
+      hotCount,
+    };
+  }, [mobileResults, mobileKeyword]);
 
   // --- FILTERS & SORT ---
   const filteredItems = useMemo(() => {
@@ -1814,6 +1862,27 @@ const calculateMarketStatus = (prices: number[]) => {
                 </button>
               </div>
 
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="Min €"
+                  value={mobileMinPrice}
+                  onChange={(e) => setMobileMinPrice(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleMobileQuickSearch(); }}
+                  className="w-1/2 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  placeholder="Max €"
+                  value={mobileMaxPrice}
+                  onChange={(e) => setMobileMaxPrice(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleMobileQuickSearch(); }}
+                  className="w-1/2 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
               <label className="flex items-center gap-2 text-xs text-slate-400">
                 <input type="checkbox" checked={mobileDeepScan} onChange={(e) => setMobileDeepScan(e.target.checked)} className="accent-blue-500" />
                 <span>Deep scan (seller rating, views &amp; likes — a bit slower)</span>
@@ -1861,11 +1930,97 @@ const calculateMarketStatus = (prices: number[]) => {
               </div>
             )}
 
+            {/* INTEL SUMMARY */}
+            {!mobileSearching && mobileIntel && (
+              <div className="bg-slate-800 rounded-xl border border-slate-700 p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-2.5 h-2.5 rounded-full animate-pulse flex-shrink-0" style={{ backgroundColor: mobileIntel.marketStatus.color }}></div>
+                  <span className="text-sm font-bold" style={{ color: mobileIntel.marketStatus.color }}>{mobileIntel.marketStatus.status} Market</span>
+                  <span className="text-[10px] text-slate-500 ml-auto">CV {(mobileIntel.marketStatus.cv * 100).toFixed(0)}%</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Median</div>
+                    <div className="text-lg font-bold text-white">{mobileIntel.median.toFixed(0)} €</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Best Deal</div>
+                    <div className="text-lg font-bold text-green-400">{mobileIntel.best.toFixed(0)} €</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Closed Deals</div>
+                    <div className="text-lg font-bold text-purple-400">{mobileIntel.reservedItems.length}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Closed Avg</div>
+                    <div className="text-lg font-bold text-purple-400">{mobileIntel.reservedItems.length > 0 ? `${mobileIntel.reservedAvg.toFixed(0)} €` : '—'}</div>
+                  </div>
+                </div>
+
+                {(mobileIntel.cheapCount > 0 || mobileIntel.hotCount > 0) && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {mobileIntel.cheapCount > 0 && (
+                      <span className="text-[11px] bg-green-900/30 border border-green-700/50 text-green-400 px-2 py-1 rounded-full">🎯 {mobileIntel.cheapCount} below-avg deals</span>
+                    )}
+                    {mobileIntel.hotCount > 0 && (
+                      <span className="text-[11px] bg-orange-900/30 border border-orange-700/50 text-orange-400 px-2 py-1 rounded-full">🔥 {mobileIntel.hotCount} hot listings</span>
+                    )}
+                  </div>
+                )}
+
+                {mobileIntel.variants.length > 1 && (
+                  <div className="pt-2 border-t border-slate-700 space-y-1.5">
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Variants</div>
+                    {mobileIntel.variants.slice(0, 4).map((v, idx) => (
+                      <div key={idx} className="flex justify-between text-xs text-slate-300">
+                        <span className="truncate mr-2">{v.model}{v.storage && v.storage !== 'Unknown' ? ` ${v.storage}` : ''}</span>
+                        <span className="text-slate-400 flex-shrink-0">{v.items.length}x · avg {v.avgPrice.toFixed(0)}€</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {mobileIntel.reservedItems.length > 0 && (
+                  <div className="pt-2 border-t border-slate-700 space-y-1.5">
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Recently Closed (Reserved)</div>
+                    {mobileIntel.reservedItems.slice(0, 5).map((item, idx) => (
+                      <a key={idx} href={item.url} target="_blank" className="flex justify-between text-xs">
+                        <span className="text-slate-300 truncate mr-2">{item.title}</span>
+                        <span className="text-purple-400 font-bold flex-shrink-0">{item.price}</span>
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* SORT & FILTER */}
+            {!mobileSearching && mobileResults.length > 0 && (
+              <div className="flex gap-2">
+                <select
+                  value={mobileSortKey}
+                  onChange={(e) => setMobileSortKey(e.target.value as any)}
+                  className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none"
+                >
+                  <option value="score">Sort: Score</option>
+                  <option value="price_asc">Sort: Price ↑</option>
+                  <option value="price_desc">Sort: Price ↓</option>
+                  <option value="newest">Sort: Newest</option>
+                  <option value="views">Sort: Views</option>
+                </select>
+                <label className="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-800 border border-slate-700 rounded-lg px-3 whitespace-nowrap">
+                  <input type="checkbox" checked={mobileReservedOnly} onChange={(e) => setMobileReservedOnly(e.target.checked)} className="accent-purple-500" />
+                  Reserved only
+                </label>
+              </div>
+            )}
+
             {/* RESULTS */}
             {!mobileSearching && mobileResults.length > 0 && (
               <div className="space-y-3">
-                <div className="text-xs text-slate-500 uppercase font-bold tracking-wider px-1">{mobileResults.length} results</div>
-                {mobileResults.map((item, idx) => (
+                <div className="text-xs text-slate-500 uppercase font-bold tracking-wider px-1">{mobileDisplayedResults.length} results</div>
+                {mobileDisplayedResults.map((item, idx) => (
                   <a
                     key={idx}
                     href={item.url}
