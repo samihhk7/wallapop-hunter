@@ -39,7 +39,7 @@ const auth = async (req, res, next) => {
 // -------------------------------------------------------
 app.get('/api/scrape', auth, async (req, res) => {
   const { keyword, minPrice, maxPrice, depth, mustInclude, deepScan, sortBy } = req.query;
-  const scrolls = parseInt(depth) || 3;
+  const maxPages = Math.min(parseInt(depth) || 3, 5);
   const userId = req.userId;
 
   res.setHeader('Content-Type', 'text/event-stream');
@@ -65,54 +65,10 @@ app.get('/api/scrape', auth, async (req, res) => {
 
   let browser;
   try {
-    const rawResults = [];
-    for (let page = 0; page < maxPages; page++) {
-      const params = new URLSearchParams({
-        keywords: keyword,
-        page: page.toString(),
-        page_size: pageSize,
-      });
-      if (minPrice) params.append('min_sale_price', minPrice);
-      if (maxPrice) params.append('max_sale_price', maxPrice);
-      if (sortBy === 'newest') params.append('order_by', 'newest');
-
-      const apiUrl = `https://es.wallapop.com/api/v3/search?${params}`;
-      try {
-        const apiResp = await fetch(apiUrl, {
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1',
-          },
-        });
-        if (!apiResp.ok) break;
-        const data = await apiResp.json();
-        const items = (data.search_objects || []).map(obj => {
-          let priceVal = obj.price || obj.sales_price || obj.sale_price || 0;
-          if (typeof priceVal === 'number' && priceVal > 100) priceVal = Math.round(priceVal / 100);
-          return {
-            title: obj.title || 'No Title',
-            price: priceVal ? `${priceVal} €` : 'No price',
-            image: obj.image?.original_url || obj.image?.resized_urls?.url_500 || '',
-            url: `https://es.wallapop.com/item/${obj.id}`,
-            views: obj.stats?.views || 0,
-            likes: obj.stats?.favorites || 0,
-            is_hot: false,
-            is_reserved: obj.flags?.is_reserved || false,
-            time_ago: obj.published_date || '',
-            minutes_ago: 999999,
-            description: obj.description || '',
-            sellerName: obj.user?.name || 'Unknown',
-            sellerRating: obj.user?.stats?.avg_rating || 0,
-            sellerReviews: obj.user?.stats?.reviews || 0,
-          };
-        });
-        rawResults.push(...items);
-        progress(`Fetched page ${page + 1}/${maxPages}...`, 10 + (page / maxPages) * 20);
-        if (items.length < pageSize) break;
-      } catch (e) {
-        console.error(`API page ${page} failed:`, e.message);
-        break;
-      }
-    }
+    const rawResults = await scrapeWallapop({
+      keyword, minPrice, maxPrice, sortBy, maxPages,
+      onProgress: (page) => progress(`Fetched page ${page + 1}/${maxPages}...`, 10 + (page / maxPages) * 20),
+    });
 
     let finalResults = rawResults;
     if (mustInclude && mustInclude.trim()) {
@@ -213,39 +169,14 @@ app.get('/api/scrape-simple', auth, async (req, res) => {
   const maxPages = Math.min(parseInt(depth) || 2, 3);
 
   try {
-    const results = [];
-    for (let page = 0; page < maxPages; page++) {
-      const params = new URLSearchParams({
-        keywords: keyword,
-        page: page.toString(),
-        page_size: 30,
-      });
-      if (minPrice) params.append('min_sale_price', minPrice);
-      if (maxPrice) params.append('max_sale_price', maxPrice);
-      params.append('order_by', 'newest');
-
-      const apiUrl = `https://es.wallapop.com/api/v3/search?${params}`;
-      const apiResp = await fetch(apiUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1',
-        },
-      });
-      if (!apiResp.ok) break;
-      const data = await apiResp.json();
-      const items = (data.search_objects || []).map(obj => {
-        let priceVal = obj.price || obj.sales_price || obj.sale_price || 0;
-        if (typeof priceVal === 'number' && priceVal > 100) priceVal = Math.round(priceVal / 100);
-        return {
-          title: obj.title || 'No Title',
-          price: priceVal ? `${priceVal} €` : 'No price',
-          image: obj.image?.original_url || obj.image?.resized_urls?.url_500 || '',
-          url: `https://es.wallapop.com/item/${obj.id}`,
-          marketplace: 'wallapop',
-        };
-      });
-      results.push(...items);
-      if (items.length < 30) break;
-    }
+    const rawResults = await scrapeWallapop({ keyword, minPrice, maxPrice, sortBy: 'newest', maxPages });
+    const results = rawResults.map(item => ({
+      title: item.title,
+      price: item.price,
+      image: item.image,
+      url: item.url,
+      marketplace: 'wallapop',
+    }));
     res.json({ count: results.length, results });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -289,4 +220,85 @@ function parseTime(str) {
   if (str.includes('hora')) return num * 60;
   if (str.includes('día') || str.includes('dia')) return num * 60 * 24;
   return 999999;
+}
+
+// -------------------------------------------------------
+// WALLAPOP SEARCH API
+// -------------------------------------------------------
+const WALLAPOP_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1';
+
+function mapWallapopItem(obj) {
+  const priceVal = obj.price?.amount || 0;
+  const image = obj.images?.[0]?.urls?.big || obj.images?.[0]?.urls?.medium || obj.images?.[0]?.urls?.small || '';
+  const minutesAgo = obj.created_at ? Math.max(0, Math.round((Date.now() - obj.created_at) / 60000)) : 999999;
+  return {
+    title: obj.title || 'No Title',
+    price: priceVal ? `${priceVal} €` : 'No price',
+    image,
+    url: `https://es.wallapop.com/item/${obj.web_slug || obj.id}`,
+    views: 0,
+    likes: 0,
+    is_hot: false,
+    is_reserved: obj.reserved?.flag || false,
+    time_ago: '',
+    minutes_ago: minutesAgo,
+    description: obj.description || '',
+    sellerName: 'Unknown',
+    sellerRating: 0,
+    sellerReviews: 0,
+  };
+}
+
+// Wallapop's search API is cursor-paginated: the first request needs the
+// search params, every following page just replays the signed `next_page`
+// token from the previous response's `meta.next_page`.
+async function fetchWallapopPage({ keyword, minPrice, maxPrice, sortBy, nextPageToken }) {
+  const params = new URLSearchParams({
+    source: 'side_bar_filters',
+    latitude: '40.4168',
+    longitude: '-3.7038',
+  });
+  if (nextPageToken) {
+    params.set('next_page', nextPageToken);
+  } else {
+    params.set('keywords', keyword);
+    if (sortBy === 'newest') params.set('order_by', 'newest');
+    if (minPrice) params.set('min_sale_price', minPrice);
+    if (maxPrice) params.set('max_sale_price', maxPrice);
+  }
+
+  const resp = await fetch(`https://api.wallapop.com/api/v3/search?${params}`, {
+    headers: { 'User-Agent': WALLAPOP_UA, 'X-DeviceOS': '0' },
+  });
+  if (!resp.ok) return null;
+  const json = await resp.json();
+  return {
+    items: json?.data?.section?.payload?.items || [],
+    nextPage: json?.meta?.next_page || null,
+  };
+}
+
+async function scrapeWallapop({ keyword, minPrice, maxPrice, sortBy, maxPages, onProgress }) {
+  const rawResults = [];
+  let nextPageToken = null;
+
+  for (let page = 0; page < maxPages; page++) {
+    let result;
+    try {
+      result = await fetchWallapopPage({ keyword, minPrice, maxPrice, sortBy, nextPageToken });
+    } catch (e) {
+      console.error(`Wallapop API page ${page} failed:`, e.message);
+      break;
+    }
+    if (!result) break;
+
+    const items = result.items.map(mapWallapopItem);
+    rawResults.push(...items);
+    onProgress?.(page, items.length);
+
+    if (!result.nextPage || items.length === 0) break;
+    nextPageToken = result.nextPage;
+  }
+
+  return rawResults;
 }
