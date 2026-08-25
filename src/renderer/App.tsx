@@ -19,8 +19,9 @@ interface HistoryItem {
   lowestPrice: number;
   lastSeen: number;
   firstSeen?: number;
-  keywords?: string[]; 
-  isSold?: boolean;   
+  keywords?: string[];
+  isSold?: boolean;
+  isReserved?: boolean;
   priceDrops: { date: number, old: number, new: number }[];
 }
 
@@ -648,6 +649,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
           lastSeen: h.last_seen,
           keywords: h.keywords,
           isSold: h.is_sold,
+          isReserved: h.is_reserved,
           priceDrops: h.price_drops,
         };
       }
@@ -800,6 +802,14 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
   }, [loading, startTime, progressPct]);
 
 // --- ACTIONS (UPDATED FOR FOLDERS + GHOSTS) ---
+  // Converts one history record to the DB row shape (camelCase -> snake_case).
+  const toHistoryDbRow = (h: HistoryItem) => ({
+      url: h.url, title: h.title,
+      first_price: h.firstPrice, last_price: h.lastPrice, lowest_price: h.lowestPrice,
+      first_seen: h.firstSeen, last_seen: h.lastSeen,
+      keywords: h.keywords, is_sold: h.isSold, is_reserved: h.isReserved, price_drops: h.priceDrops,
+  });
+
   const updateHistory = (results: any[], currentKeyword: string) => {
       const now = Date.now();
 
@@ -809,6 +819,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       db.addScanLog({ keyword: newLog.keyword, timestamp: newLog.timestamp, items_found: newLog.itemsFound, price_drops: [] } as any);
 
       // 2. Update History Items
+      let ghostCandidates: string[] = [];
       setHistory(prev => {
           const next = { ...prev };
           let changed = false;
@@ -821,7 +832,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
 
               if (next[item.url]) {
                   const record = next[item.url];
-                  
+
                   // Update Folder (Keyword) association
                   if (!record.keywords) record.keywords = [];
                   if (!record.keywords.includes(currentKeyword)) {
@@ -835,49 +846,88 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
                       record.lowestPrice = Math.min(record.lowestPrice, priceVal);
                       changed = true;
                   }
-                  
+
                   // Revive Ghost if found again
-                  if (record.isSold) { record.isSold = false; changed = true; }
+                  if (record.isSold || record.isReserved) { record.isSold = false; record.isReserved = false; changed = true; }
 
                   record.lastPrice = priceVal;
                   record.lastSeen = now;
               } else {
                   // New Item
-                  next[item.url] = { 
-                      url: item.url, title: item.title, firstPrice: priceVal, lastPrice: priceVal, lowestPrice: priceVal, 
-                      firstSeen: now, lastSeen: now, priceDrops: [], keywords: [currentKeyword], isSold: false
+                  next[item.url] = {
+                      url: item.url, title: item.title, firstPrice: priceVal, lastPrice: priceVal, lowestPrice: priceVal,
+                      firstSeen: now, lastSeen: now, priceDrops: [], keywords: [currentKeyword], isSold: false, isReserved: false
                   };
                   changed = true;
               }
           });
 
-          // 3. GHOST PROTOCOL: Mark missing items as "Sold"
+          // 3. GHOST CANDIDATES: items for this keyword that vanished from the fresh
+          // scan. Don't guess "sold" from absence — collect them for a real status
+          // check (verifyGhostItems), since Wallapop never returns reserved items in
+          // search results at all, so "missing" just as often means reserved.
           Object.keys(next).forEach(url => {
               const record = next[url];
-              // If item belongs to THIS keyword but wasn't found in THIS scan -> Mark Sold
               if (record.keywords && record.keywords.includes(currentKeyword)) {
-                  if (!foundUrls.has(url) && !record.isSold) {
-                      record.isSold = true;
-                      changed = true;
+                  if (!foundUrls.has(url) && !record.isSold && !record.isReserved) {
+                      ghostCandidates.push(url);
                   }
               }
           });
 
           if (changed) {
-            // Flush changed history to Supabase (convert camelCase → snake_case)
+            // Flush changed history to Supabase
             const dbItems: Record<string, any> = {};
-            for (const [url, h] of Object.entries(next)) {
-              dbItems[url] = {
-                url: h.url, title: h.title,
-                first_price: h.firstPrice, last_price: h.lastPrice, lowest_price: h.lowestPrice,
-                first_seen: h.firstSeen, last_seen: h.lastSeen,
-                keywords: h.keywords, is_sold: h.isSold, price_drops: h.priceDrops,
-              };
-            }
+            for (const h of Object.values(next)) dbItems[h.url] = toHistoryDbRow(h);
             db.batchUpsertHistory(dbItems as any);
           }
           return changed ? next : prev;
       });
+
+      if (ghostCandidates.length > 0) verifyGhostItems(ghostCandidates);
+  };
+
+  // Checks each "missing from this scan" item's REAL current status directly
+  // (reserved / sold / removed / still active) instead of assuming it sold.
+  const verifyGhostItems = async (urls: string[]) => {
+      try {
+          const { data: { session } } = await supabase.auth.getSession();
+          const token = session?.access_token;
+          if (!token) return;
+
+          const resp = await fetch(`${API_URL}/api/verify-items`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ urls }),
+          });
+          if (!resp.ok) return;
+          const { results } = await resp.json();
+
+          setHistory(prev => {
+              const next = { ...prev };
+              let changed = false;
+              for (const r of results as { url: string; status: string }[]) {
+                  const record = next[r.url];
+                  if (!record) continue;
+                  if (r.status === 'reserved' && !record.isReserved) {
+                      record.isReserved = true;
+                      changed = true;
+                  } else if ((r.status === 'sold' || r.status === 'removed') && !record.isSold) {
+                      record.isSold = true;
+                      changed = true;
+                  }
+                  // 'active' or 'unknown' -> leave alone; it's still listed, just outside this scan
+              }
+              if (changed) {
+                  const dbItems: Record<string, any> = {};
+                  for (const h of Object.values(next)) dbItems[h.url] = toHistoryDbRow(h);
+                  db.batchUpsertHistory(dbItems as any);
+              }
+              return changed ? next : prev;
+          });
+      } catch (e) {
+          console.error('verifyGhostItems failed', e);
+      }
   };
 
   // --- WATCHLIST LOGIC ---
@@ -2553,8 +2603,9 @@ const calculateMarketStatus = (prices: number[]) => {
                                   {selectedHistoryKeyword === "ALL" ? "Global Database" : `Folder: ${selectedHistoryKeyword}`}
                               </h3>
                               <div className="text-slate-400 text-xs mt-1">
-                                  Found <strong>{historyViewItems.length}</strong> items. 
-                                  Ghosts: <strong className="text-red-400">{historyViewItems.filter(h => h.isSold).length}</strong>
+                                  Found <strong>{historyViewItems.length}</strong> items.
+                                  Sold: <strong className="text-red-400">{historyViewItems.filter(h => h.isSold).length}</strong>.
+                                  Reserved: <strong className="text-purple-400">{historyViewItems.filter(h => h.isReserved).length}</strong>
                               </div>
                           </div>
                           {selectedHistoryKeyword !== "ALL" && (
@@ -2749,10 +2800,12 @@ const calculateMarketStatus = (prices: number[]) => {
                                     {historyViewItems.map((h, idx) => {
                                         const drop = h.firstPrice - h.lastPrice;
                                         return (
-                                            <tr key={idx} className={`hover:bg-slate-700/30 ${h.isSold ? 'opacity-60 bg-red-900/10' : ''}`}>
+                                            <tr key={idx} className={`hover:bg-slate-700/30 ${h.isSold ? 'opacity-60 bg-red-900/10' : h.isReserved ? 'bg-purple-900/10' : ''}`}>
                                                 <td className="p-4">
                                                     {h.isSold ? (
                                                         <span className="bg-red-900/50 text-red-300 px-2 py-1 rounded text-[10px] font-bold border border-red-700">👻 SOLD/GONE</span>
+                                                    ) : h.isReserved ? (
+                                                        <span className="bg-purple-900/50 text-purple-300 px-2 py-1 rounded text-[10px] font-bold border border-purple-700">🔒 RESERVED</span>
                                                     ) : (
                                                         <span className="bg-green-900/30 text-green-400 px-2 py-1 rounded text-[10px] font-bold border border-green-700/50">ACTIVE</span>
                                                     )}

@@ -85,7 +85,7 @@ app.get('/api/scrape', auth, async (req, res) => {
         if (scanState.cancelled) return;
         try {
           const detail = await fetchWallapopItemPage(item.url);
-          if (detail) {
+          if (detail && !detail.notFound) {
             item.views = detail.views;
             item.likes = detail.likes;
             item.is_reserved = detail.isReserved;
@@ -135,6 +135,34 @@ app.get('/api/scrape-simple', auth, async (req, res) => {
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
+});
+
+// -------------------------------------------------------
+// VERIFY ITEMS  (real status check for items missing from a fresh scan)
+// -------------------------------------------------------
+// A keyword search never returns reserved items (Wallapop excludes them from search
+// results entirely), so an item that "disappeared" from a re-scan could be reserved,
+// sold, deleted, or just outside this scan's page range — not necessarily gone. This
+// checks each item's real current status directly instead of guessing from absence.
+app.post('/api/verify-items', auth, async (req, res) => {
+  const { urls } = req.body;
+  if (!Array.isArray(urls) || urls.length === 0) return res.json({ results: [] });
+
+  const limit = pLimit(8);
+  const results = await Promise.all(urls.slice(0, 200).map(url => limit(async () => {
+    try {
+      const detail = await fetchWallapopItemPage(url);
+      if (!detail) return { url, status: 'unknown' };
+      if (detail.notFound) return { url, status: 'removed' };
+      if (detail.isReserved) return { url, status: 'reserved' };
+      if (detail.isSold) return { url, status: 'sold' };
+      return { url, status: 'active' };
+    } catch {
+      return { url, status: 'unknown' };
+    }
+  })));
+
+  res.json({ results });
 });
 
 // -------------------------------------------------------
@@ -194,6 +222,7 @@ const NEXT_DATA_RE = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/;
 
 async function fetchWallapopItemPage(url) {
   const resp = await fetch(url, { headers: WALLAPOP_HEADERS });
+  if (resp.status === 404) return { notFound: true };
   if (!resp.ok) return null;
   const html = await resp.text();
   const match = html.match(NEXT_DATA_RE);
@@ -214,6 +243,7 @@ async function fetchWallapopItemPage(url) {
     views: item.views || 0,
     likes: item.favorites || 0,
     isReserved: !!item.flags?.reserved,
+    isSold: !!item.flags?.sold,
     sellerName: seller?.microName || 'Unknown',
     sellerRating: seller?.stats?.ratingAverage || 0,
     sellerReviews: seller?.stats?.counters?.reviews || 0,

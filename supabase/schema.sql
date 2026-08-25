@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS history_items (
   last_seen    BIGINT,
   keywords     TEXT[] DEFAULT '{}',
   is_sold      BOOLEAN DEFAULT false,
+  is_reserved  BOOLEAN DEFAULT false,
   price_drops  JSONB DEFAULT '[]',
   updated_at   TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE(user_id, url)
@@ -126,3 +127,8 @@ CREATE POLICY "Own watchlist"     ON watchlist     FOR ALL USING (auth.uid() = u
 CREATE POLICY "Own scan_logs"     ON scan_logs     FOR ALL USING (auth.uid() = user_id);
 CREATE POLICY "Own vault_items"   ON vault_items   FOR ALL USING (auth.uid() = user_id);
 CREATE POLICY "Own user_settings" ON user_settings FOR ALL USING (auth.uid() = user_id);
+
+-- ============================================================
+-- MIGRATIONS (safe to re-run; only applies if missing)
+-- ============================================================
+ALTER TABLE history_items ADD COLUMN IF NOT EXISTS is_reserved BOOLEAN DEFAULT false;

@@ -27,6 +27,7 @@ export interface HistoryItem {
   last_seen: number;
   keywords: string[];
   is_sold: boolean;
+  is_reserved: boolean;
   price_drops: { date: number; old: number; new: number }[];
 }
 
@@ -135,6 +136,7 @@ export async function loadHistory(): Promise<Record<string, HistoryItem>> {
       last_seen: row.last_seen,
       keywords: row.keywords || [],
       is_sold: row.is_sold,
+      is_reserved: row.is_reserved,
       price_drops: row.price_drops || [],
     };
   }
@@ -156,6 +158,7 @@ export async function batchUpsertHistory(items: Record<string, HistoryItem>): Pr
     last_seen: h.last_seen,
     keywords: h.keywords,
     is_sold: h.is_sold,
+    is_reserved: h.is_reserved,
     price_drops: h.price_drops,
     updated_at: new Date().toISOString(),
   }));
