@@ -111,6 +111,21 @@ function App() {
   const [visitedUrls, setVisitedUrls] = useState<Set<string>>(new Set());
   // Toggle between 'hunter' (Scraping) and 'empire' (CRM/Vault)
   const [activeSection, setActiveSection] = useState<'hunter' | 'empire'>('hunter');
+  // Sidebar is an off-canvas drawer below the lg breakpoint
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  // Below the lg breakpoint, Hunt renders the Quick Search screen instead of the desktop dashboard
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' ? window.innerWidth < 1024 : false);
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const [mobileKeyword, setMobileKeyword] = useState('');
+  const [mobileDeepScan, setMobileDeepScan] = useState(true);
+  const [mobileSearching, setMobileSearching] = useState(false);
+  const [mobileResults, setMobileResults] = useState<any[]>([]);
+  const [mobileError, setMobileError] = useState('');
+  const [mobileRecentSearches, setMobileRecentSearches] = useState<string[]>([]);
   // 1. Add these refs to track what is being dragged
 const dragItem = useRef<number | null>(null);
 const dragOverItem = useRef<number | null>(null);
@@ -1170,25 +1185,25 @@ const calculateMarketStatus = (prices: number[]) => {
 
 
 // --- 🧠 ADVANCED MATH: IQR & Z-SCORE (PYTHON PORT) ---
-  const scoredItems = useMemo(() => {
-        if (currentSearchTab.items.length === 0) return [];
-
+  // Standalone so the mobile quick-search view can score its own ad-hoc result set too.
+  const computeHunterScores = (items: any[], historyMap: Record<string, any>) => {
+      if (items.length === 0) return [];
 
       // 1. FILTERING: Interquartile Range (IQR) to remove Scams/Outliers
       // We first sort all valid prices
-      const validPrices = currentSearchTab.items
+      const validPrices = items
         .map(i => parseFloat(i.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0'))
         .filter(p => p > 0)
         .sort((a,b) => a - b);
 
       let lowerBound = 0, upperBound = Infinity;
-      
+
       if (validPrices.length > 4) {
           const q1 = validPrices[Math.floor((validPrices.length / 4))];
           const q3 = validPrices[Math.floor((validPrices.length * (3 / 4)))];
           const iqr = q3 - q1;
           // Math: Remove prices that are unnaturally low (scams) or high (scalpers)
-          lowerBound = q1 - (1.5 * iqr); 
+          lowerBound = q1 - (1.5 * iqr);
           upperBound = q3 + (1.5 * iqr);
       }
 
@@ -1198,9 +1213,9 @@ const calculateMarketStatus = (prices: number[]) => {
       const variance = realItems.reduce((a,b) => a + Math.pow(b - mean, 2), 0) / (realItems.length || 1);
       const stdDev = Math.sqrt(variance) || 1;
 
-      return currentSearchTab.items.map(item => {
+      return items.map(item => {
           const price = parseFloat(item.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0');
-          
+
           // Flag if it was removed by IQR
           const isOutlier = price < lowerBound || price > upperBound;
 
@@ -1208,7 +1223,7 @@ const calculateMarketStatus = (prices: number[]) => {
           // Lower price = Lower Z-Score = Higher Hunter Score
           const zScore = (price - mean) / stdDev;
           let score = 5 - (zScore * 2.5); // Baseline is 5, drops add points
-          
+
           // Bonus Points (Views/Likes) - Ported from Python
           if (item.views > 200) score += 1.5;
           if (item.likes > 10) score += 1.5;
@@ -1218,12 +1233,12 @@ const calculateMarketStatus = (prices: number[]) => {
           score = Math.max(0, Math.min(10, Math.round(score * 10) / 10));
 
           // History check
-          const hist = history[item.url];
+          const hist = historyMap[item.url];
           const hasPriceDrop = hist && hist.lastPrice < hist.firstPrice;
           const dropAmount = hasPriceDrop ? hist.firstPrice - hist.lastPrice : 0;
 
-          return { 
-              ...item, 
+          return {
+              ...item,
               hunterScore: isOutlier ? 0 : score,
               trustScore: calculateTrustScore(item.sellerRating, item.sellerReviews), // ✅ NOW CALCULATED
               isRisky: calculateTrustScore(item.sellerRating, item.sellerReviews) < 40, // ✅ NOW ACCURATE
@@ -1233,7 +1248,52 @@ const calculateMarketStatus = (prices: number[]) => {
               cleanPrice: price // Store numeric price for graphs
           };
       });
-  }, [currentSearchTab.items, history]);
+  };
+
+  const scoredItems = useMemo(
+    () => computeHunterScores(currentSearchTab.items, history),
+    [currentSearchTab.items, history]
+  );
+
+  // --- 📱 MOBILE QUICK SEARCH ---
+  // A lightweight, ephemeral search separate from the tab/queue/monitoring system:
+  // for checking one or a few items fast (e.g. mid-conversation), not building a watch list.
+  const handleMobileQuickSearch = async (kwOverride?: string) => {
+    const kw = (kwOverride ?? mobileKeyword).trim();
+    if (!kw) return;
+    setMobileKeyword(kw);
+    setMobileSearching(true);
+    setMobileError('');
+    setMobileResults([]);
+    setProgressMsg('Searching...');
+    setProgressPct(0);
+    try {
+      const quickTab: SearchTab = {
+        id: 'mobile-quick',
+        name: 'Quick Search',
+        keyword: kw,
+        mustInclude: '',
+        minPrice: '',
+        maxPrice: '',
+        depth: 1,
+        deepScan: mobileDeepScan,
+        searchMode: 'relevance',
+        items: [],
+        lastScan: 0,
+        monitoring: false,
+        viewMode: 'grid',
+      };
+      const raw = await runSSEScrape(quickTab);
+      const scored = computeHunterScores(raw, {}).sort((a, b) => (b.hunterScore || 0) - (a.hunterScore || 0));
+      setMobileResults(scored);
+      setMobileRecentSearches(prev => [kw, ...prev.filter(k => k !== kw)].slice(0, 6));
+    } catch (e: any) {
+      setMobileError(e?.message || 'Search failed');
+    } finally {
+      setMobileSearching(false);
+    }
+  };
+
   // --- FILTERS & SORT ---
   const filteredItems = useMemo(() => {
     // ... inside filteredItems useMemo ...
@@ -1366,21 +1426,36 @@ const calculateMarketStatus = (prices: number[]) => {
         </div>
       )}
 
+      {/* Mobile drawer backdrop */}
+      {mobileSidebarOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 z-30 lg:hidden"
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
+
       {/* --- SIDEBAR --- */}
-      <div className="w-80 bg-slate-800 flex flex-col border-r border-slate-700 shadow-xl z-10">
-        
+      <div className={`fixed inset-y-0 left-0 z-40 w-80 max-w-[85vw] bg-slate-800 flex flex-col border-r border-slate-700 shadow-xl transform transition-transform duration-200 lg:static lg:z-10 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+
         {/* 1. HEADER TITLE */}
-        <div className="p-6 pb-2">
+        <div className="p-6 pb-2 flex items-center justify-between">
             <h1 className="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500">Hunter X</h1>
+            <button
+                onClick={() => setMobileSidebarOpen(false)}
+                className="lg:hidden text-slate-400 hover:text-white text-2xl leading-none px-2"
+                title="Close menu"
+            >
+                ✕
+            </button>
         </div>
 
         {/* 2. MODE SWITCHER (HUNTER vs EMPIRE) */}
         <div className="px-4 py-2 space-y-2 mb-2 border-b border-slate-700 pb-6">
-            <button 
-                onClick={() => setActiveSection('hunter')}
+            <button
+                onClick={() => { setActiveSection('hunter'); setMobileSidebarOpen(false); }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
-                    activeSection === 'hunter' 
-                    ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/50' 
+                    activeSection === 'hunter'
+                    ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/50'
                     : 'text-slate-400 hover:bg-slate-700 hover:text-white'
                 }`}
             >
@@ -1391,8 +1466,8 @@ const calculateMarketStatus = (prices: number[]) => {
                 </div>
             </button>
 
-            <button 
-                onClick={() => setActiveSection('empire')}
+            <button
+                onClick={() => { setActiveSection('empire'); setMobileSidebarOpen(false); }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
                     activeSection === 'empire' 
                     ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/50' 
@@ -1677,11 +1752,164 @@ const calculateMarketStatus = (prices: number[]) => {
                 </div>
             </div>
         )}
+
+        {/* 5. ACCOUNT (mobile-only; desktop keeps these in the ATC tower) */}
+        <div className="lg:hidden px-4 py-3 border-t border-slate-700 flex items-center justify-between">
+            <button
+                onClick={() => { setShowSettings(true); setMobileSidebarOpen(false); }}
+                className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition"
+            >
+                <span className="text-lg">⚙️</span> Settings
+            </button>
+            <button
+                onClick={() => supabase.auth.signOut()}
+                className="text-xs font-bold text-slate-500 hover:text-red-400 transition"
+            >
+                SIGN OUT
+            </button>
+        </div>
       </div>
 
       {/* --- MAIN CONTENT --- */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden bg-slate-900 relative">
+      <div className="flex-1 flex flex-col h-screen overflow-hidden bg-slate-900 relative min-w-0">
 
+        {/* Mobile top bar (hamburger to open the sidebar drawer) */}
+        <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-slate-700 bg-slate-800">
+            <button
+                onClick={() => setMobileSidebarOpen(true)}
+                className="text-slate-300 hover:text-white p-1 -ml-1"
+                title="Open menu"
+            >
+                <span className="text-2xl leading-none">☰</span>
+            </button>
+            <h1 className="text-lg font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500">Hunter X</h1>
+        </div>
+
+        {isMobile ? (
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+
+            {/* SEARCH BOX */}
+            <div className="bg-slate-800 rounded-xl border border-slate-700 p-4 space-y-3">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="search"
+                  placeholder="Search an item..."
+                  value={mobileKeyword}
+                  onChange={(e) => setMobileKeyword(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleMobileQuickSearch(); }}
+                  className="flex-1 bg-slate-900 border border-slate-600 rounded-lg px-4 py-3 text-base text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                  autoFocus
+                />
+                <button
+                  onClick={() => handleMobileQuickSearch()}
+                  disabled={mobileSearching || !mobileKeyword.trim()}
+                  className={`px-5 rounded-lg font-bold transition ${
+                    mobileSearching || !mobileKeyword.trim()
+                      ? 'bg-slate-700 text-slate-500'
+                      : 'bg-gradient-to-r from-blue-600 to-purple-600 text-white'
+                  }`}
+                >
+                  {mobileSearching ? '…' : '🔍'}
+                </button>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                <input type="checkbox" checked={mobileDeepScan} onChange={(e) => setMobileDeepScan(e.target.checked)} className="accent-blue-500" />
+                <span>Deep scan (seller rating, views &amp; likes — a bit slower)</span>
+              </label>
+
+              {mobileRecentSearches.length > 0 && (
+                <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
+                  {mobileRecentSearches.map(kw => (
+                    <button
+                      key={kw}
+                      onClick={() => handleMobileQuickSearch(kw)}
+                      className={`flex-shrink-0 whitespace-nowrap text-xs px-3 py-1.5 rounded-full border transition ${
+                        kw === mobileKeyword ? 'bg-blue-600 border-blue-500 text-white' : 'bg-slate-900 border-slate-700 text-slate-400'
+                      }`}
+                    >
+                      {kw}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* PROGRESS */}
+            {mobileSearching && (
+              <div className="bg-slate-800 rounded-xl border border-slate-700 p-4">
+                <div className="flex justify-between text-xs text-slate-400 mb-2">
+                  <span>{progressMsg}</span>
+                  <span className="font-bold text-white">{Math.round(progressPct)}%</span>
+                </div>
+                <div className="w-full bg-slate-700 rounded-full h-2 overflow-hidden">
+                  <div className="bg-blue-500 h-2 transition-all duration-300 ease-out" style={{ width: `${progressPct}%` }}></div>
+                </div>
+              </div>
+            )}
+
+            {/* ERROR */}
+            {mobileError && !mobileSearching && (
+              <div className="bg-red-900/30 border border-red-800 text-red-300 text-sm rounded-xl p-4">{mobileError}</div>
+            )}
+
+            {/* EMPTY STATE */}
+            {!mobileSearching && !mobileError && mobileResults.length === 0 && (
+              <div className="text-center text-slate-600 text-sm py-16">
+                Search an item to get quick intel — price, score, and market info.
+              </div>
+            )}
+
+            {/* RESULTS */}
+            {!mobileSearching && mobileResults.length > 0 && (
+              <div className="space-y-3">
+                <div className="text-xs text-slate-500 uppercase font-bold tracking-wider px-1">{mobileResults.length} results</div>
+                {mobileResults.map((item, idx) => (
+                  <a
+                    key={idx}
+                    href={item.url}
+                    target="_blank"
+                    onClick={() => markAsVisited(item.url)}
+                    className={`flex gap-3 bg-slate-800 rounded-xl border p-3 relative ${item.is_reserved ? 'border-purple-500' : 'border-slate-700'}`}
+                  >
+                    <div className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shadow-lg z-10 ${
+                      item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
+                      item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
+                      'bg-yellow-500 text-black'
+                    }`}>
+                      {item.hunterScore}
+                    </div>
+                    <div className="w-20 h-20 bg-slate-900 rounded-lg overflow-hidden flex-shrink-0">
+                      {item.image ? <img src={item.image} className="w-full h-full object-cover" /> : <div className="flex h-full items-center justify-center text-[10px] text-slate-600">NO IMAGE</div>}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-semibold text-slate-200 leading-tight line-clamp-2">{item.title}</div>
+                      <div className="flex items-center justify-between mt-1.5">
+                        <span className="text-lg font-bold text-green-400">{item.price}</span>
+                        {item.is_reserved && <span className="text-[9px] bg-purple-600 px-1.5 py-0.5 rounded text-white font-bold">RESERVED</span>}
+                      </div>
+                      <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono mt-1">
+                        <span>👁️ {item.views}</span>
+                        <span>❤️ {item.likes}</span>
+                        {mobileDeepScan && item.sellerName !== 'Unknown' && (
+                          <span className="truncate">👤 {item.sellerName} ({item.sellerRating}★)</span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleWatchlist(item); }}
+                      className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w => w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-slate-900/80 text-slate-400'}`}
+                    >
+                      📌
+                    </button>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
          {/* 🛫 ATC CONTROL TOWER */}
 <div className={`px-4 py-3 border-b border-slate-700 transition ${
   runwayStatus === 'active' 
@@ -1690,7 +1918,7 @@ const calculateMarketStatus = (prices: number[]) => {
     ? 'bg-gradient-to-r from-yellow-900/30 to-amber-900/30'
     : 'bg-gradient-to-r from-green-900/30 to-emerald-900/30'
 }`}>
-  <div className="flex items-center justify-between">
+  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
     {/* Left: Runway Status */}
     <div className="flex items-center gap-4">
       <div className="flex items-center gap-2">
@@ -1731,11 +1959,11 @@ const calculateMarketStatus = (prices: number[]) => {
     </div>
     
     {/* Right: Queue Info */}
-    <div className="flex items-center gap-3">
-      
+    <div className="flex items-center gap-3 flex-wrap">
+
       {/* QUEUE CHIPS */}
           {scanQueue.length > 0 && (
-            <div className="flex items-center gap-2 ">
+            <div className="flex items-center gap-2 flex-wrap">
               
               {/* Show first 3 items */}
               {scanQueue.slice(0, 3).map((id, idx) => {
@@ -1976,7 +2204,7 @@ const calculateMarketStatus = (prices: number[]) => {
 </div>
 
         {/* Header */}
-        <div className="bg-slate-800 border-b border-slate-700 p-6 flex justify-between items-center shadow-md z-10">
+        <div className="bg-slate-800 border-b border-slate-700 p-4 sm:p-6 flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center shadow-md z-10">
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-4">
             <h2 className="text-2xl font-bold text-white tracking-tight">Results</h2>
@@ -1999,27 +2227,27 @@ const calculateMarketStatus = (prices: number[]) => {
             )}
           </div>
           </div>
-          <div className="flex bg-slate-900 p-1 rounded-lg border border-slate-700">
-            <button onClick={() => handleViewChange('grid')} className={`px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'grid' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>Grid</button>
-            <button onClick={() => handleViewChange('table')} className={`px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'table' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>Table</button>
-            <button onClick={() => handleViewChange('fresh')} className={`px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1 ${activeTab === 'fresh' ? 'bg-amber-600 text-white' : 'text-amber-500 hover:text-white'}`}>Fresh ⚡</button>
-            <button onClick={() => handleViewChange('kanban')} className={`px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'text-slate-400 hover:text-white'}`}>📌 Board</button>
-            <button onClick={() => handleViewChange('history')} className={`px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'history' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'}`}>📜 History</button>
-            <button onClick={() => handleViewChange('intel')} className={`px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'intel' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'}`}>Intel</button>
-            <button onClick={() => handleViewChange('visuals')} className={`px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'visuals' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`}>Visuals</button>
+          <div className="flex bg-slate-900 p-1 rounded-lg border border-slate-700 overflow-x-auto max-w-full">
+            <button onClick={() => handleViewChange('grid')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'grid' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>Grid</button>
+            <button onClick={() => handleViewChange('table')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'table' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>Table</button>
+            <button onClick={() => handleViewChange('fresh')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1 ${activeTab === 'fresh' ? 'bg-amber-600 text-white' : 'text-amber-500 hover:text-white'}`}>Fresh ⚡</button>
+            <button onClick={() => handleViewChange('kanban')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'text-slate-400 hover:text-white'}`}>📌 Board</button>
+            <button onClick={() => handleViewChange('history')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'history' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'}`}>📜 History</button>
+            <button onClick={() => handleViewChange('intel')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'intel' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'}`}>Intel</button>
+            <button onClick={() => handleViewChange('visuals')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'visuals' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`}>Visuals</button>
           </div>
         </div>
 
         {/* --- COMMAND BAR --- */}
         {(activeTab === 'grid' || activeTab === 'table' || activeTab === 'fresh') && (
-            <div className="bg-slate-800/80 backdrop-blur-md border-b border-slate-700 px-6 py-3 flex items-center justify-between shadow-sm sticky top-0 z-20">
-                
-                <div className="flex items-center space-x-3 bg-slate-900/50 p-1 rounded-lg border border-slate-700/50">
-                    <div className="flex items-center px-3">
+            <div className="bg-slate-800/80 backdrop-blur-md border-b border-slate-700 px-4 sm:px-6 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between shadow-sm sticky top-0 z-20">
+
+                <div className="flex items-center space-x-3 bg-slate-900/50 p-1 rounded-lg border border-slate-700/50 w-full sm:w-auto">
+                    <div className="flex items-center px-3 flex-1 sm:flex-initial">
                         <span className="text-slate-500 mr-2">🔍</span>
-                        <input 
-                            placeholder="Filter results..." 
-                            className="bg-transparent border-none text-sm text-white w-48 focus:outline-none placeholder-slate-500"
+                        <input
+                            placeholder="Filter results..."
+                            className="bg-transparent border-none text-sm text-white w-full sm:w-48 focus:outline-none placeholder-slate-500"
                             value={localFilterText}
                             onChange={(e) => setLocalFilterText(e.target.value)}
                         />
@@ -2095,7 +2323,7 @@ const calculateMarketStatus = (prices: number[]) => {
             </div>
         )}
 
-        <div className="flex-1 overflow-y-auto p-6 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
           
           {/* === KANBAN TAB === */}
           {activeTab === 'kanban' && (
@@ -2808,7 +3036,7 @@ const calculateMarketStatus = (prices: number[]) => {
 
           {/* === GRID / TABLE VIEWS === */}
           {(activeTab === 'grid' || activeTab === 'table') && (
-            <div className={activeTab === 'grid' ? "grid grid-cols-1 md:grid-cols-3 xl:grid-cols-4 gap-6" : "bg-slate-800 rounded-xl border border-slate-700 overflow-hidden"}>
+            <div className={activeTab === 'grid' ? "grid grid-cols-1 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6" : "bg-slate-800 rounded-xl border border-slate-700 overflow-hidden overflow-x-auto"}>
               
               {activeTab === 'table' && (
                  <table className="w-full text-left">
@@ -3149,8 +3377,12 @@ const calculateMarketStatus = (prices: number[]) => {
                  </div>
              </div>
           )}
+        </div>
+          </>
+        )}
 
           {/* === ⚙️ GLOBAL SETTINGS MODAL (FULL VERSION) === */}
+          {/* Rendered outside the mobile/desktop branch so it's reachable from both */}
       {showSettings && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-10 animate-fade-in">
           <div className="bg-slate-900 w-full max-w-5xl h-full max-h-[90vh] rounded-2xl border border-slate-700 shadow-2xl overflow-hidden flex flex-col animate-pop-in">
@@ -3392,9 +3624,8 @@ const calculateMarketStatus = (prices: number[]) => {
         .animate-pop-in { animation: popIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
       `}</style>
 
-    </div>   
-  </div>     
-</div>       
+  </div>
+</div>
   )
 }
 
