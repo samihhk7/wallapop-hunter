@@ -1,7 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import puppeteer from 'puppeteer';
 import pLimit from 'p-limit';
 import { createClient } from '@supabase/supabase-js';
 
@@ -13,8 +12,8 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_KEY
 );
 
-// Per-user active browsers for cancellation
-const activeBrowsers = new Map();
+// Per-user cancellation flags for in-progress deep scans
+const activeScans = new Map();
 
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:5173',
@@ -57,13 +56,11 @@ app.get('/api/scrape', auth, async (req, res) => {
 
   // Clean up if client disconnects early
   req.on('close', () => {
-    const b = activeBrowsers.get(userId);
-    if (b) { b.close().catch(() => {}); activeBrowsers.delete(userId); }
+    activeScans.delete(userId);
   });
 
   progress('Searching API...', 10);
 
-  let browser;
   try {
     const rawResults = await scrapeWallapop({
       keyword, minPrice, maxPrice, sortBy, maxPages,
@@ -78,76 +75,39 @@ app.get('/api/scrape', auth, async (req, res) => {
     progress(`Found ${finalResults.length} items. Deep scanning...`, 35);
 
     if (deepScan === 'true' && finalResults.length > 0) {
-      browser = await puppeteer.launch({
-        headless: 'new',
-        args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
-      });
-      activeBrowsers.set(userId, browser);
+      const scanState = { cancelled: false };
+      activeScans.set(userId, scanState);
 
-      const limit = pLimit(4);
+      const limit = pLimit(8);
       let completed = 0;
 
       await Promise.all(finalResults.map(item => limit(async () => {
-        let tab;
+        if (scanState.cancelled) return;
         try {
-          tab = await browser.newPage();
-          await tab.setRequestInterception(true);
-          tab.on('request', (r) => {
-            if (['image', 'font', 'stylesheet', 'media'].includes(r.resourceType())) r.abort();
-            else r.continue();
-          });
-          await tab.goto(item.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
-          await sleep(300, 600);
-
-          const stats = await tab.evaluate(() => {
-            let views = 0;
-            const vEl = document.querySelector('span[aria-label="Views"], span[aria-label="Vistas"]');
-            if (vEl?.textContent) views = parseInt(vEl.textContent.replace(/\D/g, '')) || 0;
-
-            let likes = 0;
-            const favBtn = document.querySelector('button[class*="FavoriteCounterButton"], button[aria-label*="Favorit"], button[aria-label*="favorit"]');
-            if (favBtn) { const txt = favBtn.innerText.trim(); if (/^\d+$/.test(txt)) likes = parseInt(txt); }
-
-            let timeText = '';
-            const timeEl = document.querySelector('span[class*="ItemDetailStats__description"]');
-            if (timeEl) timeText = timeEl.textContent?.trim() || '';
-
-            let desc = '';
-            const descEl = document.querySelector('[class*="ItemDetailTwoColumns__description"], .js__description');
-            if (descEl) desc = descEl.textContent?.trim() || '';
-
-            let sellerName = 'Unknown', sellerRating = 0, sellerReviews = 0;
-            const nameEl = document.querySelector('h2, [class*="ItemDetailSellerProfile__name"]');
-            if (nameEl) sellerName = nameEl.textContent?.trim() || 'Unknown';
-            const rateEl = document.querySelector('[class*="ItemDetailSellerProfile__rating__score"]');
-            if (rateEl) sellerRating = parseFloat(rateEl.textContent?.trim() || '0');
-            const revEl = document.querySelector('[class*="ItemDetailSellerProfile__rating__reviews"]');
-            if (revEl) { const m = (revEl.textContent || '').match(/(\d+)/); if (m) sellerReviews = parseInt(m[1]); }
-
-            return { views, likes, timeText, desc, sellerName, sellerRating, sellerReviews };
-          });
-
-          item.views = stats.views;
-          item.likes = stats.likes;
-          item.time_ago = stats.timeText;
-          item.description = stats.desc;
-          item.sellerName = stats.sellerName;
-          item.sellerRating = stats.sellerRating;
-          item.sellerReviews = stats.sellerReviews;
-          item.minutes_ago = parseTime(stats.timeText);
-          if (item.views > 50 || item.likes > 3 || item.is_reserved) item.is_hot = true;
-
-          await tab.close();
-        } catch {
-          try { if (tab) await tab.close(); } catch { /* ignore */ }
+          const detail = await fetchWallapopItemDetail(item.id);
+          if (detail) {
+            item.views = detail.counters?.views || 0;
+            item.likes = detail.counters?.favorites || 0;
+            if (detail.description?.original) item.description = detail.description.original;
+            if (detail.user?.id) {
+              const seller = await fetchWallapopSeller(detail.user.id);
+              if (seller) {
+                item.sellerName = seller.name || 'Unknown';
+                item.sellerRating = seller.rating || 0;
+                item.sellerReviews = seller.reviews || 0;
+              }
+            }
+            if (item.views > 50 || item.likes > 3 || item.is_reserved) item.is_hot = true;
+          }
+        } catch (e) {
+          console.error(`Deep scan failed for ${item.url}:`, e.message);
         }
 
         completed++;
         progress(`Deep scanning... ${completed}/${finalResults.length}`, 35 + (completed / finalResults.length) * 60);
       })));
 
-      activeBrowsers.delete(userId);
-      setTimeout(() => browser.close().catch(() => {}), 1000);
+      activeScans.delete(userId);
     }
 
     progress('Done.', 100);
@@ -155,8 +115,7 @@ app.get('/api/scrape', auth, async (req, res) => {
 
   } catch (error) {
     console.error('Fatal scrape error:', error);
-    activeBrowsers.delete(userId);
-    try { if (browser) await browser.close(); } catch { /* ignore */ }
+    activeScans.delete(userId);
     fail(error.message || 'Scrape failed');
   }
 });
@@ -187,10 +146,10 @@ app.get('/api/scrape-simple', auth, async (req, res) => {
 // CANCEL SCAN
 // -------------------------------------------------------
 app.post('/api/scan/cancel', auth, async (req, res) => {
-  const browser = activeBrowsers.get(req.userId);
-  if (browser) {
-    try { await browser.close(); } catch { /* ignore */ }
-    activeBrowsers.delete(req.userId);
+  const scanState = activeScans.get(req.userId);
+  if (scanState) {
+    scanState.cancelled = true;
+    activeScans.delete(req.userId);
     return res.json({ success: true });
   }
   res.json({ success: false, message: 'No active scan' });
@@ -204,34 +163,17 @@ app.get('/health', (_, res) => res.json({ ok: true }));
 app.listen(PORT, () => console.log(`Wallapop Hunter API running on port ${PORT}`));
 
 // -------------------------------------------------------
-// HELPERS
-// -------------------------------------------------------
-function sleep(min, max) {
-  const ms = Math.floor(Math.random() * (max - min + 1) + min);
-  return new Promise(r => setTimeout(r, ms));
-}
-
-function parseTime(str) {
-  if (!str) return 999999;
-  str = str.toLowerCase();
-  const num = parseInt(str.match(/(\d+)/)?.[1] || '0');
-  if (str.includes('segundo')) return 1;
-  if (str.includes('minut')) return num;
-  if (str.includes('hora')) return num * 60;
-  if (str.includes('día') || str.includes('dia')) return num * 60 * 24;
-  return 999999;
-}
-
-// -------------------------------------------------------
 // WALLAPOP SEARCH API
 // -------------------------------------------------------
 const WALLAPOP_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1';
+const WALLAPOP_HEADERS = { 'User-Agent': WALLAPOP_UA, 'X-DeviceOS': '0' };
 
 function mapWallapopItem(obj) {
   const priceVal = obj.price?.amount || 0;
   const image = obj.images?.[0]?.urls?.big || obj.images?.[0]?.urls?.medium || obj.images?.[0]?.urls?.small || '';
   const minutesAgo = obj.created_at ? Math.max(0, Math.round((Date.now() - obj.created_at) / 60000)) : 999999;
   return {
+    id: obj.id,
     title: obj.title || 'No Title',
     price: priceVal ? `${priceVal} €` : 'No price',
     image,
@@ -246,6 +188,31 @@ function mapWallapopItem(obj) {
     sellerName: 'Unknown',
     sellerRating: 0,
     sellerReviews: 0,
+  };
+}
+
+// Item detail carries live view/favorite counters that the search results don't.
+async function fetchWallapopItemDetail(itemId) {
+  const resp = await fetch(`https://api.wallapop.com/api/v3/items/${itemId}`, { headers: WALLAPOP_HEADERS });
+  if (!resp.ok) return null;
+  return resp.json();
+}
+
+// Seller name/rating live on two separate endpoints keyed by the seller's user id.
+async function fetchWallapopSeller(userId) {
+  const [profileResp, statsResp] = await Promise.all([
+    fetch(`https://api.wallapop.com/api/v3/users/${userId}`, { headers: WALLAPOP_HEADERS }),
+    fetch(`https://api.wallapop.com/api/v3/users/${userId}/stats`, { headers: WALLAPOP_HEADERS }),
+  ]);
+
+  const profile = profileResp.ok ? await profileResp.json() : null;
+  const stats = statsResp.ok ? await statsResp.json() : null;
+  const reviews = stats?.counters?.find(c => c.type === 'reviews')?.value || 0;
+
+  return {
+    name: profile?.micro_name || 'Unknown',
+    rating: stats?.rating_average || 0,
+    reviews,
   };
 }
 
@@ -268,7 +235,7 @@ async function fetchWallapopPage({ keyword, minPrice, maxPrice, sortBy, nextPage
   }
 
   const resp = await fetch(`https://api.wallapop.com/api/v3/search?${params}`, {
-    headers: { 'User-Agent': WALLAPOP_UA, 'X-DeviceOS': '0' },
+    headers: WALLAPOP_HEADERS,
   });
   if (!resp.ok) return null;
   const json = await resp.json();
