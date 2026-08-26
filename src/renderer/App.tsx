@@ -97,6 +97,19 @@ const mergeScanResults = (oldItems: any[], newItems: any[]) => {
   return Array.from(itemMap.values());
 };
 
+// --- MOBILE QUICK SEARCH PERSISTENCE ---
+// Keeps the last quick-search session (keyword, results, filters, recent searches)
+// across reloads/backgrounding — otherwise it's pure React state and vanishes.
+const MOBILE_STATE_KEY = 'hunterx_mobile_quicksearch';
+const loadMobileQuickSearchState = (): any => {
+  try {
+    const raw = localStorage.getItem(MOBILE_STATE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+};
+
 function App() {
   // --- STATE ---
   const [keyword, setKeyword] = useState("Macbook piezas");
@@ -121,17 +134,37 @@ function App() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const [mobileKeyword, setMobileKeyword] = useState('');
-  const [mobileDeepScan, setMobileDeepScan] = useState(true);
-  const [mobilePages, setMobilePages] = useState(1); // ~40 results per page
+  const mobileSaved = useMemo(() => loadMobileQuickSearchState(), []);
+  const [mobileKeyword, setMobileKeyword] = useState<string>(mobileSaved?.keyword || '');
+  const [mobileDeepScan, setMobileDeepScan] = useState<boolean>(mobileSaved?.deepScan ?? true);
+  const [mobilePages, setMobilePages] = useState<number>(mobileSaved?.pages || 1); // ~40 results per page
   const [mobileSearching, setMobileSearching] = useState(false);
-  const [mobileResults, setMobileResults] = useState<any[]>([]);
+  const [mobileResults, setMobileResults] = useState<any[]>(mobileSaved?.results || []);
   const [mobileError, setMobileError] = useState('');
-  const [mobileRecentSearches, setMobileRecentSearches] = useState<string[]>([]);
-  const [mobileMinPrice, setMobileMinPrice] = useState('');
-  const [mobileMaxPrice, setMobileMaxPrice] = useState('');
-  const [mobileSortKey, setMobileSortKey] = useState<'score' | 'price_asc' | 'price_desc' | 'newest' | 'views'>('score');
-  const [mobileReservedOnly, setMobileReservedOnly] = useState(false);
+  const [mobileRecentSearches, setMobileRecentSearches] = useState<string[]>(mobileSaved?.recentSearches || []);
+  const [mobileMinPrice, setMobileMinPrice] = useState<string>(mobileSaved?.minPrice || '');
+  const [mobileMaxPrice, setMobileMaxPrice] = useState<string>(mobileSaved?.maxPrice || '');
+  const [mobileSortKey, setMobileSortKey] = useState<'score' | 'price_asc' | 'price_desc' | 'newest' | 'views'>(mobileSaved?.sortKey || 'score');
+  const [mobileReservedOnly, setMobileReservedOnly] = useState<boolean>(mobileSaved?.reservedOnly || false);
+
+  // Persist the quick-search session so backgrounding/reloading the browser doesn't lose it.
+  useEffect(() => {
+    try {
+      localStorage.setItem(MOBILE_STATE_KEY, JSON.stringify({
+        keyword: mobileKeyword,
+        deepScan: mobileDeepScan,
+        pages: mobilePages,
+        results: mobileResults,
+        recentSearches: mobileRecentSearches,
+        minPrice: mobileMinPrice,
+        maxPrice: mobileMaxPrice,
+        sortKey: mobileSortKey,
+        reservedOnly: mobileReservedOnly,
+      }));
+    } catch {
+      // localStorage full/unavailable (e.g. private browsing) — not worth surfacing
+    }
+  }, [mobileKeyword, mobileDeepScan, mobilePages, mobileResults, mobileRecentSearches, mobileMinPrice, mobileMaxPrice, mobileSortKey, mobileReservedOnly]);
   // 1. Add these refs to track what is being dragged
 const dragItem = useRef<number | null>(null);
 const dragOverItem = useRef<number | null>(null);
@@ -246,7 +279,10 @@ const handleSort = () => {
   // PERSISTENT STATE (History & Watchlist)
   const [history, setHistory] = useState<Record<string, HistoryItem>>({});
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
-  
+  // Live reserved/sold status for watchlist items, refreshed periodically. Not persisted
+  // to Supabase — it's a "current state" check, cheap to redo, not worth another migration.
+  const [watchlistStatus, setWatchlistStatus] = useState<Record<string, string>>({});
+
   const [cancelRequested, setCancelRequested] = useState(false);
   // PROGRESS & TIMER STATE
   const [progressMsg, setProgressMsg] = useState("Ready");
@@ -890,24 +926,29 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
 
   // Checks each "missing from this scan" item's REAL current status directly
   // (reserved / sold / removed / still active) instead of assuming it sold.
+  // Shared network call: checks each URL's real current status against Wallapop.
+  const verifyItemStatuses = async (urls: string[]): Promise<{ url: string; status: string }[]> => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      if (!token) return [];
+
+      const resp = await fetch(`${API_URL}/api/verify-items`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ urls }),
+      });
+      if (!resp.ok) return [];
+      const { results } = await resp.json();
+      return results || [];
+  };
+
   const verifyGhostItems = async (urls: string[]) => {
       try {
-          const { data: { session } } = await supabase.auth.getSession();
-          const token = session?.access_token;
-          if (!token) return;
-
-          const resp = await fetch(`${API_URL}/api/verify-items`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              body: JSON.stringify({ urls }),
-          });
-          if (!resp.ok) return;
-          const { results } = await resp.json();
-
+          const results = await verifyItemStatuses(urls);
           setHistory(prev => {
               const next = { ...prev };
               let changed = false;
-              for (const r of results as { url: string; status: string }[]) {
+              for (const r of results) {
                   const record = next[r.url];
                   if (!record) continue;
                   if (r.status === 'reserved' && !record.isReserved) {
@@ -930,6 +971,32 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
           console.error('verifyGhostItems failed', e);
       }
   };
+
+  // Watchlist items only get reverified when they happen to belong to a keyword you
+  // re-scan (via verifyGhostItems). A pinned item you never search again would otherwise
+  // never be rechecked — so this covers the whole watchlist directly, on load and
+  // periodically while the app is open.
+  const verifyWatchlist = async (urls: string[]) => {
+      if (urls.length === 0) return;
+      try {
+          const results = await verifyItemStatuses(urls);
+          setWatchlistStatus(prev => {
+              const next = { ...prev };
+              for (const r of results) next[r.url] = r.status;
+              return next;
+          });
+      } catch (e) {
+          console.error('verifyWatchlist failed', e);
+      }
+  };
+
+  useEffect(() => {
+      if (watchlist.length === 0) return;
+      const urls = watchlist.map(w => w.url);
+      verifyWatchlist(urls);
+      const interval = setInterval(() => verifyWatchlist(urls), 15 * 60 * 1000);
+      return () => clearInterval(interval);
+  }, [watchlist.length]);
 
   // --- WATCHLIST LOGIC ---
   const toggleWatchlist = (item: any) => {
@@ -1313,6 +1380,25 @@ const calculateMarketStatus = (prices: number[]) => {
   // --- 📱 MOBILE QUICK SEARCH ---
   // A lightweight, ephemeral search separate from the tab/queue/monitoring system:
   // for checking one or a few items fast (e.g. mid-conversation), not building a watch list.
+  // Native share sheet for "relay this to whoever I'm talking to" — falls back to
+  // clipboard on browsers without the Web Share API (or when the user cancels the sheet).
+  const shareItem = async (item: any) => {
+    const shareText = `${item.title} - ${item.price}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: item.title, text: shareText, url: item.url });
+        return;
+      }
+    } catch {
+      return; // user cancelled the share sheet — not an error
+    }
+    try {
+      await navigator.clipboard?.writeText(`${shareText}\n${item.url}`);
+    } catch {
+      // clipboard unavailable — nothing more we can do
+    }
+  };
+
   const handleMobileQuickSearch = async (kwOverride?: string) => {
     const kw = (kwOverride ?? mobileKeyword).trim();
     if (!kw) return;
@@ -2132,6 +2218,13 @@ const calculateMarketStatus = (prices: number[]) => {
                       </div>
                     </div>
                     <button
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); shareItem(item); }}
+                      className="absolute top-2 right-11 w-7 h-7 rounded-full flex items-center justify-center shadow-lg bg-slate-900/80 text-slate-400"
+                      title="Share"
+                    >
+                      📤
+                    </button>
+                    <button
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleWatchlist(item); }}
                       className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w => w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-slate-900/80 text-slate-400'}`}
                     >
@@ -2569,14 +2662,26 @@ const calculateMarketStatus = (prices: number[]) => {
                           </div>
                           <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-900/50">
                               {watchlist.filter(w => w.status === status).map((w, idx) => (
-                                  <div key={idx} className="bg-slate-800 p-3 rounded-lg border border-slate-700 shadow-sm group hover:border-slate-500 transition">
+                                  <div key={idx} className={`bg-slate-800 p-3 rounded-lg border shadow-sm group hover:border-slate-500 transition ${
+                                      watchlistStatus[w.url] === 'reserved' ? 'border-purple-600' :
+                                      (watchlistStatus[w.url] === 'sold' || watchlistStatus[w.url] === 'removed') ? 'border-red-800 opacity-70' :
+                                      'border-slate-700'
+                                  }`}>
                                       <div className="flex gap-3">
                                           <div className="w-16 h-16 bg-black rounded overflow-hidden flex-shrink-0">
                                               <img src={w.image} className="w-full h-full object-cover"/>
                                           </div>
                                           <div className="flex-1 min-w-0">
                                               <div className="text-xs font-semibold text-slate-200 truncate">{w.title}</div>
-                                              <div className="text-green-400 font-bold text-sm mt-1">{w.price}</div>
+                                              <div className="flex items-center gap-2 mt-1">
+                                                  <div className="text-green-400 font-bold text-sm">{w.price}</div>
+                                                  {watchlistStatus[w.url] === 'reserved' && (
+                                                      <span className="text-[9px] bg-purple-900/50 text-purple-300 px-1.5 py-0.5 rounded border border-purple-700 font-bold">🔒 RESERVED</span>
+                                                  )}
+                                                  {(watchlistStatus[w.url] === 'sold' || watchlistStatus[w.url] === 'removed') && (
+                                                      <span className="text-[9px] bg-red-900/50 text-red-300 px-1.5 py-0.5 rounded border border-red-700 font-bold">👻 GONE</span>
+                                                  )}
+                                              </div>
                                               <div className="flex gap-2 mt-2">
                                                   <a href={w.url} target="_blank" className="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded">Open</a>
                                                   {status !== 'inbox' && <button onClick={()=>moveWatchlistItem(w.url, 'inbox')} className="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded">⬅</button>}
