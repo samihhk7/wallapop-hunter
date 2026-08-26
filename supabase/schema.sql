@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
   weight_price     INT DEFAULT 40,
   weight_freshness INT DEFAULT 30,
   weight_demand    INT DEFAULT 30,
+  mobile_quick_search JSONB DEFAULT '{}',
   updated_at       TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -132,3 +133,4 @@ CREATE POLICY "Own user_settings" ON user_settings FOR ALL USING (auth.uid() = u
 -- MIGRATIONS (safe to re-run; only applies if missing)
 -- ============================================================
 ALTER TABLE history_items ADD COLUMN IF NOT EXISTS is_reserved BOOLEAN DEFAULT false;
+ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS mobile_quick_search JSONB DEFAULT '{}';

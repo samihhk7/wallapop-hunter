@@ -54,6 +54,7 @@ export interface UserSettings {
   weight_price: number;
   weight_freshness: number;
   weight_demand: number;
+  mobile_quick_search: Record<string, any>;
 }
 
 // ─── SEARCH TABS ────────────────────────────────────────────
@@ -384,6 +385,7 @@ export async function loadUserSettings(): Promise<Partial<UserSettings>> {
     weight_price: data.weight_price,
     weight_freshness: data.weight_freshness,
     weight_demand: data.weight_demand,
+    mobile_quick_search: data.mobile_quick_search || {},
   };
 }
 

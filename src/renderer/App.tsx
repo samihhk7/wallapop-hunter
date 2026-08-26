@@ -97,19 +97,6 @@ const mergeScanResults = (oldItems: any[], newItems: any[]) => {
   return Array.from(itemMap.values());
 };
 
-// --- MOBILE QUICK SEARCH PERSISTENCE ---
-// Keeps the last quick-search session (keyword, results, filters, recent searches)
-// across reloads/backgrounding — otherwise it's pure React state and vanishes.
-const MOBILE_STATE_KEY = 'hunterx_mobile_quicksearch';
-const loadMobileQuickSearchState = (): any => {
-  try {
-    const raw = localStorage.getItem(MOBILE_STATE_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-};
-
 function App() {
   // --- STATE ---
   const [keyword, setKeyword] = useState("Macbook piezas");
@@ -134,37 +121,19 @@ function App() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  const mobileSaved = useMemo(() => loadMobileQuickSearchState(), []);
-  const [mobileKeyword, setMobileKeyword] = useState<string>(mobileSaved?.keyword || '');
-  const [mobileDeepScan, setMobileDeepScan] = useState<boolean>(mobileSaved?.deepScan ?? true);
-  const [mobilePages, setMobilePages] = useState<number>(mobileSaved?.pages || 1); // ~40 results per page
+  // Hydrated from Supabase (user_settings.mobile_quick_search) once loadUserSettings()
+  // resolves in the init effect below — starts empty, not from any device-local storage.
+  const [mobileKeyword, setMobileKeyword] = useState<string>('');
+  const [mobileDeepScan, setMobileDeepScan] = useState<boolean>(true);
+  const [mobilePages, setMobilePages] = useState<number>(1); // ~40 results per page
   const [mobileSearching, setMobileSearching] = useState(false);
-  const [mobileResults, setMobileResults] = useState<any[]>(mobileSaved?.results || []);
+  const [mobileResults, setMobileResults] = useState<any[]>([]);
   const [mobileError, setMobileError] = useState('');
-  const [mobileRecentSearches, setMobileRecentSearches] = useState<string[]>(mobileSaved?.recentSearches || []);
-  const [mobileMinPrice, setMobileMinPrice] = useState<string>(mobileSaved?.minPrice || '');
-  const [mobileMaxPrice, setMobileMaxPrice] = useState<string>(mobileSaved?.maxPrice || '');
-  const [mobileSortKey, setMobileSortKey] = useState<'score' | 'price_asc' | 'price_desc' | 'newest' | 'views'>(mobileSaved?.sortKey || 'score');
-  const [mobileReservedOnly, setMobileReservedOnly] = useState<boolean>(mobileSaved?.reservedOnly || false);
-
-  // Persist the quick-search session so backgrounding/reloading the browser doesn't lose it.
-  useEffect(() => {
-    try {
-      localStorage.setItem(MOBILE_STATE_KEY, JSON.stringify({
-        keyword: mobileKeyword,
-        deepScan: mobileDeepScan,
-        pages: mobilePages,
-        results: mobileResults,
-        recentSearches: mobileRecentSearches,
-        minPrice: mobileMinPrice,
-        maxPrice: mobileMaxPrice,
-        sortKey: mobileSortKey,
-        reservedOnly: mobileReservedOnly,
-      }));
-    } catch {
-      // localStorage full/unavailable (e.g. private browsing) — not worth surfacing
-    }
-  }, [mobileKeyword, mobileDeepScan, mobilePages, mobileResults, mobileRecentSearches, mobileMinPrice, mobileMaxPrice, mobileSortKey, mobileReservedOnly]);
+  const [mobileRecentSearches, setMobileRecentSearches] = useState<string[]>([]);
+  const [mobileMinPrice, setMobileMinPrice] = useState<string>('');
+  const [mobileMaxPrice, setMobileMaxPrice] = useState<string>('');
+  const [mobileSortKey, setMobileSortKey] = useState<'score' | 'price_asc' | 'price_desc' | 'newest' | 'views'>('score');
+  const [mobileReservedOnly, setMobileReservedOnly] = useState<boolean>(false);
   // 1. Add these refs to track what is being dragged
 const dragItem = useRef<number | null>(null);
 const dragOverItem = useRef<number | null>(null);
@@ -740,6 +709,20 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       if (rawSettings.weight_freshness !== undefined) setWeightFreshness(rawSettings.weight_freshness);
       if (rawSettings.weight_demand !== undefined) setWeightDemand(rawSettings.weight_demand);
 
+      // Mobile quick-search session — synced via Supabase, not device-local storage
+      const mq = rawSettings.mobile_quick_search;
+      if (mq) {
+        if (mq.keyword) setMobileKeyword(mq.keyword);
+        if (mq.deepScan !== undefined) setMobileDeepScan(mq.deepScan);
+        if (mq.pages) setMobilePages(mq.pages);
+        if (mq.results) setMobileResults(mq.results);
+        if (mq.recentSearches) setMobileRecentSearches(mq.recentSearches);
+        if (mq.minPrice) setMobileMinPrice(mq.minPrice);
+        if (mq.maxPrice) setMobileMaxPrice(mq.maxPrice);
+        if (mq.sortKey) setMobileSortKey(mq.sortKey);
+        if (mq.reservedOnly !== undefined) setMobileReservedOnly(mq.reservedOnly);
+      }
+
       setIsHydrated(true);
     };
 
@@ -797,6 +780,27 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       });
     }, 2000);
   }, [scanSettings, sellerBlacklist, visitedUrls, weightPrice, weightFreshness, weightDemand, isHydrated]);
+
+  // Save the mobile quick-search session — synced via Supabase (user_settings), not
+  // device-local storage, so it follows the account across phones/browsers.
+  useEffect(() => {
+    if (!isHydrated) return;
+    debounced('mobileSearch', () => {
+      db.saveUserSettings({
+        mobile_quick_search: {
+          keyword: mobileKeyword,
+          deepScan: mobileDeepScan,
+          pages: mobilePages,
+          results: mobileResults,
+          recentSearches: mobileRecentSearches,
+          minPrice: mobileMinPrice,
+          maxPrice: mobileMaxPrice,
+          sortKey: mobileSortKey,
+          reservedOnly: mobileReservedOnly,
+        },
+      });
+    }, 2000);
+  }, [mobileKeyword, mobileDeepScan, mobilePages, mobileResults, mobileRecentSearches, mobileMinPrice, mobileMaxPrice, mobileSortKey, mobileReservedOnly, isHydrated]);
 
   // Insomnia mode: use Web Lock API to prevent sleep (no-op if unsupported)
   useEffect(() => {
