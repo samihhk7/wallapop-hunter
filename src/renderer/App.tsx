@@ -1,12 +1,14 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
-import {
-  AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer,
-  ScatterChart, Scatter, CartesianGrid, Cell
-} from 'recharts';
+import { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { supabase } from '../lib/supabase';
 import * as db from '../lib/db';
+
+// Lazy-loaded: recharts (HistoryPriceChart, VisualsPanel) and the Empire/Investment
+// Tracker section are all sizeable and only needed once you actually open that tab —
+// keeping them out of the initial bundle speeds up first load, especially on mobile.
+const HistoryPriceChart = lazy(() => import('./components/charts/HistoryPriceChart'));
+const VisualsPanel = lazy(() => import('./components/charts/VisualsPanel'));
 // @ts-ignore
-import InvestmentTracker from '../components/tracker/InvestmentTracker';
+const InvestmentTracker = lazy(() => import('../components/tracker/InvestmentTracker'));
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
@@ -244,6 +246,8 @@ const handleSort = () => {
   
   
   const seenItemsRef = useRef<Set<string>>(new Set());
+  // Rolling log of scan start times, for the maxScansPerHour safety cap below.
+  const scanTimestampsRef = useRef<number[]>([]);
 
   // PERSISTENT STATE (History & Watchlist)
   const [history, setHistory] = useState<Record<string, HistoryItem>>({});
@@ -345,7 +349,16 @@ const getRunwayClearance = (): { canTakeoff: boolean; waitTime: number } => {
   const now = Date.now();
   const timeSinceLastScan = (now - lastScanTimestamp) / 1000; // seconds
   const requiredWait = scanSettings.waitBetweenScans;
-  
+
+  // Hourly safety cap — previously a Settings toggle that nothing enforced.
+  const oneHourAgo = now - 60 * 60 * 1000;
+  const recentScans = scanTimestampsRef.current.filter(t => t > oneHourAgo);
+  if (recentScans.length >= scanSettings.maxScansPerHour) {
+    const oldestInWindow = Math.min(...recentScans);
+    const waitForSlot = Math.ceil((oldestInWindow + 60 * 60 * 1000 - now) / 1000);
+    return { canTakeoff: false, waitTime: Math.max(waitForSlot, 1) };
+  }
+
   // If actively scanning, can't take off
   if (loading) {
     // Calculate actual remaining time even while scanning
@@ -406,6 +419,15 @@ useEffect(() => {
 }, [loading, queueProcessing, lastScanTimestamp, scanSettings.waitBetweenScans]);
 
   // Replace your existing processQueue function with this one
+  // Fires a real browser notification, gated on the matching scanSettings toggle.
+  // Previously these toggles existed in Settings but nothing ever called Notification()
+  // except the standalone "Test Notification" button.
+  const notify = (enabled: boolean, title: string, body: string) => {
+    if (!enabled) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try { new Notification(title, { body }); } catch { /* ignore */ }
+  };
+
   const processQueue = async () => {
     if (queueProcessing || scanQueue.length === 0 || cancelRequested) return;
     
@@ -438,16 +460,20 @@ useEffect(() => {
 
     try {
       setLoading(true);
+      scanTimestampsRef.current.push(Date.now());
       setProgressPct(0);
       setStartTime(Date.now());
-      
+
       const results = await runSSEScrape(tabToScan);
-      
+
       updateHistory(results, tabToScan.keyword);
-      
-      setSearchTabs(tabs => tabs.map(t => 
+
+      const existingUrls = new Set(tabToScan.items.map((i: any) => i.url));
+      const newCount = results.filter((r: any) => !existingUrls.has(r.url)).length;
+
+      setSearchTabs(tabs => tabs.map(t =>
         t.id === tabId ? {
-            ...t, 
+            ...t,
             items: mergeScanResults(t.items, results),
             lastScan: Date.now(),
             // ✨ HIGHLIGHT LOGIC: Mark unread if I'm NOT looking at it right now
@@ -455,8 +481,14 @@ useEffect(() => {
         } : t
       ));
 
+      if (newCount > 0) {
+        notify(scanSettings.notifyOnNewItems, 'New items found', `${newCount} new item(s) for "${tabToScan.keyword}"`);
+      }
+      notify(scanSettings.notifyOnCompletion, 'Scan complete', `Found ${results.length} item(s) for "${tabToScan.keyword}"`);
+
     } catch (e) {
       console.error(e);
+      notify(scanSettings.notifyOnErrors, 'Scan failed', `Error scanning "${tabToScan.keyword}"`);
     } finally {
       setLoading(false);
       setStartTime(null);
@@ -1141,6 +1173,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
     }
 
     setLoading(true);
+    scanTimestampsRef.current.push(Date.now());
     setProgressPct(0);
     setStartTime(Date.now());
     setElapsedTime("00:00");
@@ -1154,6 +1187,9 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       results.forEach((i: any) => newSet.add(i.url));
       seenItemsRef.current = newSet;
 
+      const existingUrls = new Set(currentSearchTab.items.map((i: any) => i.url));
+      const newCount = results.filter((r: any) => !existingUrls.has(r.url)).length;
+
       setSearchTabs(tabs => tabs.map(t =>
         t.id === activeTabId ? {
           ...t,
@@ -1164,9 +1200,15 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       setProgressMsg(`Done. Found ${results.length} items.`);
       setProgressPct(100);
       if (searchMode === 'newest') handleViewChange('fresh');
+
+      if (newCount > 0) {
+        notify(scanSettings.notifyOnNewItems, 'New items found', `${newCount} new item(s) for "${currentSearchTab.keyword}"`);
+      }
+      notify(scanSettings.notifyOnCompletion, 'Scan complete', `Found ${results.length} item(s) for "${currentSearchTab.keyword}"`);
     } catch (e) {
       console.error(e);
       setProgressMsg("Error during scan.");
+      notify(scanSettings.notifyOnErrors, 'Scan failed', `Error scanning "${currentSearchTab.keyword}"`);
     } finally {
       setLoading(false);
       setStartTime(null);
@@ -1614,7 +1656,9 @@ const calculateMarketStatus = (prices: number[]) => {
       {/* 🏰 EMPIRE: full-screen overlay */}
       {activeSection === 'empire' && (
         <div className="absolute inset-0 z-50 overflow-auto">
-          <InvestmentTracker darkMode={true} onBack={() => setActiveSection('hunter')} />
+          <Suspense fallback={<div className="h-full w-full flex items-center justify-center bg-slate-900 text-slate-500">Loading Empire…</div>}>
+            <InvestmentTracker darkMode={true} onBack={() => setActiveSection('hunter')} />
+          </Suspense>
         </div>
       )}
 
@@ -2757,115 +2801,11 @@ const calculateMarketStatus = (prices: number[]) => {
                           <div className="bg-slate-800 p-5 rounded-xl border border-slate-700">
                               <h3 className="text-sm font-bold text-slate-300 mb-4">📈 Price Evolution: {selectedHistoryKeyword}</h3>
                               <div className="h-64">
-                                  <ResponsiveContainer width="100%" height="100%">
-                                      <AreaChart 
-                                          data={(() => {
-                                              // Get scan logs for this keyword, sorted by time
-                                              const logs = scanLogs
-                                                  .filter(l => l.keyword === selectedHistoryKeyword)
-                                                  .sort((a, b) => a.timestamp - b.timestamp);
-                                              
-                                              // Calculate average price from history for each scan
-                                              return logs.map(log => {
-                                                  const itemsAtTime = Object.values(history).filter(h => 
-                                                      h.keywords && h.keywords.includes(selectedHistoryKeyword) &&
-                                                      h.firstSeen && h.firstSeen <= log.timestamp
-                                                  );
-                                                  
-                                                  const avgPrice = itemsAtTime.length > 0 
-                                                      ? itemsAtTime.reduce((sum, h) => sum + h.lastPrice, 0) / itemsAtTime.length 
-                                                      : 0;
-                                                  
-                                                  return {
-                                                      date: new Date(log.timestamp).toLocaleDateString('en-GB', { 
-                                                          month: 'short', 
-                                                          day: 'numeric',
-                                                          hour: '2-digit',
-                                                          minute: '2-digit'
-                                                      }),
-                                                      timestamp: log.timestamp,
-                                                      avgPrice: Math.round(avgPrice),
-                                                      itemCount: log.itemsFound,
-                                                      tooltip: new Date(log.timestamp).toLocaleString()
-                                                  };
-                                              });
-                                          })()}
-                                      >
-                                          <defs>
-                                              <linearGradient id="colorPrice" x1="0" y1="0" x2="0" y2="1">
-                                                  <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.8}/>
-                                                  <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.1}/>
-                                              </linearGradient>
-                                              <linearGradient id="colorCount" x1="0" y1="0" x2="0" y2="1">
-                                                  <stop offset="5%" stopColor="#22c55e" stopOpacity={0.6}/>
-                                                  <stop offset="95%" stopColor="#22c55e" stopOpacity={0.05}/>
-                                              </linearGradient>
-                                          </defs>
-                                          <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                                          <XAxis 
-                                              dataKey="date" 
-                                              stroke="#64748b" 
-                                              style={{ fontSize: 10 }}
-                                              angle={-45}
-                                              textAnchor="end"
-                                              height={80}
-                                          />
-                                          <YAxis 
-                                              yAxisId="left"
-                                              stroke="#3b82f6" 
-                                              style={{ fontSize: 10 }}
-                                              label={{ value: 'Avg Price (€)', angle: -90, position: 'insideLeft', fill: '#3b82f6', fontSize: 11 }}
-                                          />
-                                          <YAxis 
-                                              yAxisId="right"
-                                              orientation="right"
-                                              stroke="#22c55e" 
-                                              style={{ fontSize: 10 }}
-                                              label={{ value: 'Items Found', angle: 90, position: 'insideRight', fill: '#22c55e', fontSize: 11 }}
-                                          />
-                                          <Tooltip 
-                                              contentStyle={{ 
-                                                  backgroundColor: '#1e293b', 
-                                                  border: '1px solid #475569', 
-                                                  borderRadius: '8px',
-                                                  fontSize: '12px'
-                                              }}
-                                              labelStyle={{ color: '#94a3b8', fontWeight: 'bold' }}
-                                              formatter={(value, name) => {
-                                                  if (name === 'avgPrice') return [`${value}€`, 'Avg Price'];
-                                                  if (name === 'itemCount') return [value, 'Items'];
-                                                  return [value, name];
-                                              }}
-                                              labelFormatter={(label, payload) => {
-                                                  if (payload && payload[0]) {
-                                                      return payload[0].payload.tooltip;
-                                                  }
-                                                  return label;
-                                              }}
-                                          />
-                                          <Area 
-                                              yAxisId="left"
-                                              type="monotone" 
-                                              dataKey="avgPrice" 
-                                              stroke="#3b82f6" 
-                                              strokeWidth={3}
-                                              fill="url(#colorPrice)"
-                                              name="avgPrice"
-                                          />
-                                          <Area 
-                                              yAxisId="right"
-                                              type="monotone" 
-                                              dataKey="itemCount" 
-                                              stroke="#22c55e" 
-                                              strokeWidth={2}
-                                              strokeDasharray="5 5"
-                                              fill="url(#colorCount)"
-                                              name="itemCount"
-                                          />
-                                      </AreaChart>
-                                  </ResponsiveContainer>
+                                  <Suspense fallback={<div className="h-full flex items-center justify-center text-slate-600 text-xs">Loading chart…</div>}>
+                                      <HistoryPriceChart scanLogs={scanLogs} selectedHistoryKeyword={selectedHistoryKeyword} history={history} />
+                                  </Suspense>
                               </div>
-                              
+
                               {/* Trend indicator */}
                               {(() => {
                                   const logs = scanLogs
@@ -3516,212 +3456,9 @@ const calculateMarketStatus = (prices: number[]) => {
 
           {/* === NEW PRO VISUALS TAB (FIXED LAYOUT) === */}
           {activeTab === 'visuals' && marketStats && (
-             <div className="grid grid-cols-2 grid-rows-2 gap-6 pb-10 h-full min-h-[800px]">
-                 
-                 {/* 1. TOP ROW (SPAN 2): THE ALPHA GRAPH */}
-                 <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 flex flex-col col-span-2">
-                    <h3 className="text-sm font-bold text-slate-300 mb-2">🔥 The Alpha Graph (Views vs Price)</h3>
-                    <div className="flex-1 min-h-0">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <ScatterChart>
-                                <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
-                                <XAxis type="number" dataKey="x" name="Views" stroke="#64748b" label={{ value: 'Views (Popularity)', position: 'insideBottom', offset: -5, fill: '#64748b', fontSize: 10 }} style={{fontSize: 10}} />
-                                <YAxis type="number" dataKey="y" name="Price" unit="€" stroke="#64748b" label={{ value: 'Price (€)', angle: -90, position: 'insideLeft', fill: '#64748b', fontSize: 10 }} style={{fontSize: 10}} />
-                                <Tooltip cursor={{ strokeDasharray: '3 3' }} content={({ active, payload }) => {
-                                    if (active && payload && payload.length) {
-                                      const d = payload[0].payload;
-                                      return (
-                                        <div className="bg-slate-900 border border-slate-700 p-3 rounded shadow-xl z-50">
-                                          <p className="font-bold text-white text-xs mb-1">{d.name}</p>
-                                          <div className="flex justify-between gap-4 text-xs"><span className="text-green-400 font-mono">{d.y} €</span><span className="text-blue-400 font-mono">{d.x} Views</span></div>
-                                          <div className="mt-1 pt-1 border-t border-slate-700 text-[10px] text-slate-400">Score: <span className="text-white font-bold">{d.z}</span></div>
-                                        </div>
-                                      );
-                                    }
-                                    return null;
-                                }} />
-                                <Scatter name="Items" data={marketStats.demandScatter}>
-                                    {marketStats.demandScatter.map((entry: any, index: number) => (
-                                        <Cell key={`cell-${index}`} fill={entry.z >= 7.5 ? '#4ade80' : entry.z <= 3 ? '#ef4444' : '#f59e0b'} />
-                                    ))}
-                                </Scatter>
-                            </ScatterChart>
-                        </ResponsiveContainer>
-                    </div>
-                 </div>
-
-                 {/* 2. BOTTOM LEFT: PRICE BOX PLOT */}
-                <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 flex flex-col">
-                    <h3 className="text-sm font-bold text-slate-300 mb-2">📦 Price Distribution (Box Plot)</h3>
-                    <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-4">
-                        {(() => {
-                            if (!marketStats || filteredItems.length === 0) {
-                                return <div className="text-slate-500 text-sm">No data</div>;
-                            }
-                            
-                            // Calculate box plot statistics
-                            const prices = filteredItems
-                                .map(i => parseFloat(i.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0'))
-                                .filter(p => p > 0)
-                                .sort((a, b) => a - b);
-                            
-                            if (prices.length === 0) return <div className="text-slate-500 text-sm">No valid prices</div>;
-                            
-                            const min = prices[0];
-                            const max = prices[prices.length - 1];
-                            const q1 = prices[Math.floor(prices.length * 0.25)];
-                            const median = prices[Math.floor(prices.length * 0.5)];
-                            const q3 = prices[Math.floor(prices.length * 0.75)];
-                            const iqr = q3 - q1;
-                            
-                            // Outlier detection
-                            const lowerFence = q1 - 1.5 * iqr;
-                            const upperFence = q3 + 1.5 * iqr;
-                            const outliers = prices.filter(p => p < lowerFence || p > upperFence);
-                            
-                            // For visual scaling (wider visualization area)
-                            const range = max - min || 1;
-                            const leftMargin = 60;
-                            const plotWidth = 450;
-                            const scale = plotWidth / range;
-                            
-                            const toX = (price: number) => ((price - min) * scale) + leftMargin;
-                            
-                            return (
-                                <div className="w-full">
-                                    <svg width="100%" height="220" viewBox="0 0 600 220" className="overflow-visible">
-                                        {/* Min/Max labels at top */}
-                                        <text x={toX(min)} y="15" fill="#94a3b8" fontSize="11" textAnchor="middle" fontWeight="500">
-                                            Min: {min.toFixed(0)}€
-                                        </text>
-                                        <text x={toX(max)} y="15" fill="#94a3b8" fontSize="11" textAnchor="middle" fontWeight="500">
-                                            Max: {max.toFixed(0)}€
-                                        </text>
-                                        
-                                        {/* Left whisker */}
-                                        <line 
-                                            x1={toX(Math.max(min, lowerFence))} y1="100" 
-                                            x2={toX(q1)} y2="100" 
-                                            stroke="#475569" strokeWidth="2" strokeDasharray="4,4"
-                                        />
-                                        <line 
-                                            x1={toX(Math.max(min, lowerFence))} y1="85" 
-                                            x2={toX(Math.max(min, lowerFence))} y2="115" 
-                                            stroke="#475569" strokeWidth="2"
-                                        />
-                                        
-                                        {/* Right whisker */}
-                                        <line 
-                                            x1={toX(q3)} y1="100" 
-                                            x2={toX(Math.min(max, upperFence))} y2="100" 
-                                            stroke="#475569" strokeWidth="2" strokeDasharray="4,4"
-                                        />
-                                        <line 
-                                            x1={toX(Math.min(max, upperFence))} y1="85" 
-                                            x2={toX(Math.min(max, upperFence))} y2="115" 
-                                            stroke="#475569" strokeWidth="2"
-                                        />
-                                        
-                                        {/* Box (Q1 to Q3) - Gradient fill */}
-                                        <defs>
-                                            <linearGradient id="boxGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                                                <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.4"/>
-                                                <stop offset="100%" stopColor="#8b5cf6" stopOpacity="0.4"/>
-                                            </linearGradient>
-                                        </defs>
-                                        <rect 
-                                            x={toX(q1)} y="60" 
-                                            width={toX(q3) - toX(q1)} height="80"
-                                            fill="url(#boxGradient)"
-                                            stroke="#3b82f6" strokeWidth="2.5"
-                                            rx="4"
-                                        />
-                                        
-                                        {/* Median line - thicker and more prominent */}
-                                        <line 
-                                            x1={toX(median)} y1="60" 
-                                            x2={toX(median)} y2="140" 
-                                            stroke="#22c55e" strokeWidth="4" 
-                                        />
-                                        
-                                        {/* Outliers - with glow effect */}
-                                        {outliers.slice(0, 15).map((price, i) => {
-                                            const yPos = 100 + (Math.sin(i * 2.3) * 25); // Spread vertically
-                                            return (
-                                                <g key={i}>
-                                                    <circle 
-                                                        cx={toX(price)} cy={yPos} 
-                                                        r="5" 
-                                                        fill="#ef4444" 
-                                                        opacity="0.3"
-                                                    />
-                                                    <circle 
-                                                        cx={toX(price)} cy={yPos} 
-                                                        r="3" 
-                                                        fill="#ef4444" 
-                                                    />
-                                                </g>
-                                            );
-                                        })}
-                                        
-                                        {/* Bottom labels - better spacing */}
-                                        <text x={toX(q1)} y="165" fill="#64748b" fontSize="10" textAnchor="middle">Q1</text>
-                                        <text x={toX(q1)} y="178" fill="#94a3b8" fontSize="12" fontWeight="600" textAnchor="middle">{q1.toFixed(0)}€</text>
-                                        
-                                        <text x={toX(median)} y="165" fill="#22c55e" fontSize="10" textAnchor="middle">MEDIAN</text>
-                                        <text x={toX(median)} y="178" fill="#22c55e" fontSize="13" fontWeight="bold" textAnchor="middle">{median.toFixed(0)}€</text>
-                                        
-                                        <text x={toX(q3)} y="165" fill="#64748b" fontSize="10" textAnchor="middle">Q3</text>
-                                        <text x={toX(q3)} y="178" fill="#94a3b8" fontSize="12" fontWeight="600" textAnchor="middle">{q3.toFixed(0)}€</text>
-                                        
-                                        {/* Outlier warning */}
-                                        {outliers.length > 0 && (
-                                            <g>
-                                                <rect x="200" y="195" width="200" height="20" fill="#7f1d1d" fillOpacity="0.3" rx="10"/>
-                                                <text x="300" y="209" fill="#fca5a5" fontSize="11" fontWeight="600" textAnchor="middle">
-                                                    ⚠️ {outliers.length} outlier{outliers.length > 1 ? 's' : ''} (likely scams/errors)
-                                                </text>
-                                            </g>
-                                        )}
-                                    </svg>
-                                    
-                                    {/* Legend below */}
-                                    <div className="flex justify-center gap-6 mt-2 text-xs">
-                                        <div className="flex items-center gap-2">
-                                            <div className="w-4 h-4 bg-blue-500/40 border-2 border-blue-500 rounded"></div>
-                                            <span className="text-slate-400">IQR (50% of items)</span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <div className="w-1 h-4 bg-green-500"></div>
-                                            <span className="text-slate-400">Median Price</span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <div className="w-3 h-3 bg-red-500 rounded-full"></div>
-                                            <span className="text-slate-400">Outliers</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            );
-                        })()}
-                    </div>
-                </div>
-                 
-                 {/* 3. BOTTOM RIGHT: DROP ZONE */}
-                 <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 flex flex-col">
-                    <h3 className="text-sm font-bold text-slate-300 mb-2">⏰ Drop Zone (Hourly Heatmap)</h3>
-                    <div className="flex-1 min-h-0">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <AreaChart data={marketStats.timeDistData}>
-                                <defs><linearGradient id="colorCount" x1="0" y1="0" x2="0" y2="1"><stop offset="5%" stopColor="#f59e0b" stopOpacity={0.8}/><stop offset="95%" stopColor="#f59e0b" stopOpacity={0}/></linearGradient></defs>
-                                <XAxis dataKey="name" stroke="#64748b" style={{fontSize:10}} />
-                                <YAxis stroke="#64748b" style={{fontSize:10}} />
-                                <Tooltip contentStyle={{backgroundColor: '#1e293b', border: 'none'}} />
-                                <Area type="monotone" dataKey="count" stroke="#f59e0b" fillOpacity={1} fill="url(#colorCount)" />
-                            </AreaChart>
-                        </ResponsiveContainer>
-                    </div>
-                 </div>
-             </div>
+             <Suspense fallback={<div className="h-full min-h-[400px] flex items-center justify-center text-slate-600 text-sm">Loading visuals…</div>}>
+                 <VisualsPanel marketStats={marketStats} filteredItems={filteredItems} />
+             </Suspense>
           )}
         </div>
           </>
@@ -3777,7 +3514,21 @@ const calculateMarketStatus = (prices: number[]) => {
                           />
                           <div className="text-xs text-slate-500 mt-1">Minimum time between any two scans (prevents blocking)</div>
                         </div>
-                        
+
+                        <div>
+                          <div className="flex justify-between text-sm mb-2 text-slate-300">
+                            <span>Max Scans Per Hour</span>
+                            <span className="font-mono text-blue-400">{scanSettings.maxScansPerHour}</span>
+                          </div>
+                          <input
+                            type="range" min="5" max="60" step="5"
+                            value={scanSettings.maxScansPerHour}
+                            onChange={(e) => setScanSettings({...scanSettings, maxScansPerHour: parseInt(e.target.value)})}
+                            className="w-full h-2 bg-slate-700 rounded-lg accent-blue-500"
+                          />
+                          <div className="text-xs text-slate-500 mt-1">Hard cap on scans in any rolling hour, regardless of pacing above</div>
+                        </div>
+
                         <div>
                           <div className="flex justify-between text-sm mb-2 text-slate-300">
                             <span>Re-Queue Interval (Auto-Monitor)</span>
