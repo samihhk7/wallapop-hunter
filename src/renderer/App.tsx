@@ -277,7 +277,7 @@ const handleSort = () => {
 
   // --- BRAIN SCAN SETTINGS ---
   const [scanSettings, setScanSettings] = useState({
-    waitBetweenScans: 180, // seconds (3 minutes)
+    waitBetweenScans: 30, // seconds — pacing only; overlap is already prevented by the loading lock
     reQueueInterval: 300, // seconds (5 minutes)
     maxQueueSize: 10,
     batchSize: 15,
@@ -3769,11 +3769,11 @@ const calculateMarketStatus = (prices: number[]) => {
                             <span>Wait Between Scans</span>
                             <span className="font-mono text-blue-400">{Math.floor(scanSettings.waitBetweenScans / 60)}m {scanSettings.waitBetweenScans % 60}s</span>
                           </div>
-                          <input 
-                            type="range" min="60" max="600" step="30"
-                            value={scanSettings.waitBetweenScans} 
+                          <input
+                            type="range" min="30" max="600" step="30"
+                            value={scanSettings.waitBetweenScans}
                             onChange={(e) => setScanSettings({...scanSettings, waitBetweenScans: parseInt(e.target.value)})}
-                            className="w-full h-2 bg-slate-700 rounded-lg accent-blue-500" 
+                            className="w-full h-2 bg-slate-700 rounded-lg accent-blue-500"
                           />
                           <div className="text-xs text-slate-500 mt-1">Minimum time between any two scans (prevents blocking)</div>
                         </div>
@@ -3880,7 +3880,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     <div className="pt-6 border-t border-slate-700 flex justify-end">
                       <button 
                         onClick={() => setScanSettings({
-                          waitBetweenScans: 180, reQueueInterval: 300, maxQueueSize: 10, batchSize: 15,
+                          waitBetweenScans: 30, reQueueInterval: 300, maxQueueSize: 10, batchSize: 15,
                           batchDelay: 2, itemTimeout: 30, antiBanMode: true, notifyOnCompletion: true,
                           notifyOnErrors: true, notifyOnNewItems: true, maxScansPerHour: 20
                         })}
