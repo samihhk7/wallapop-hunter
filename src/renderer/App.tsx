@@ -1,4 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
+import {
+  Crosshair, Crown, Settings, X, Menu, Eye, EyeOff, Star, Radar, Loader2, Pause, Plus, LogOut,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import * as db from '../lib/db';
 
@@ -1678,10 +1681,10 @@ const calculateMarketStatus = (prices: number[]) => {
             <h1 className="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500">Hunter X</h1>
             <button
                 onClick={() => setMobileSidebarOpen(false)}
-                className="lg:hidden text-slate-400 hover:text-white text-2xl leading-none px-2"
+                className="lg:hidden text-slate-400 hover:text-white px-2"
                 title="Close menu"
             >
-                ✕
+                <X size={22} />
             </button>
         </div>
 
@@ -1695,7 +1698,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     : 'text-slate-400 hover:bg-slate-700 hover:text-white'
                 }`}
             >
-                <span className="text-xl">🕵️</span>
+                <Crosshair size={20} strokeWidth={2} />
                 <div className="text-left leading-tight">
                     <div className="font-bold">The Hunt</div>
                     <div className="text-[10px] opacity-70">Scrape & Analyze</div>
@@ -1710,7 +1713,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     : 'text-slate-400 hover:bg-slate-700 hover:text-white'
                 }`}
             >
-                <span className="text-xl">🏰</span>
+                <Crown size={20} strokeWidth={2} />
                 <div className="text-left leading-tight">
                     <div className="font-bold">The Empire</div>
                     <div className="text-[10px] opacity-70">Pipeline & Vault</div>
@@ -1770,7 +1773,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     {pinnedSearches.length > 0 && (
                         <div className="bg-slate-800/50 p-3 rounded-lg border border-slate-600/50">
                             <div className="text-xs font-bold text-yellow-400 uppercase mb-2 flex items-center gap-2">
-                                <span>⭐</span>
+                                <Star size={12} fill="currentColor" />
                                 <span>Pinned Searches</span>
                             </div>
                             <div className="space-y-2">
@@ -1995,7 +1998,7 @@ const calculateMarketStatus = (prices: number[]) => {
                 onClick={() => { setShowSettings(true); setMobileSidebarOpen(false); }}
                 className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition"
             >
-                <span className="text-lg">⚙️</span> Settings
+                <Settings size={16} /> Settings
             </button>
             <button
                 onClick={() => supabase.auth.signOut()}
@@ -2016,7 +2019,7 @@ const calculateMarketStatus = (prices: number[]) => {
                 className="text-slate-300 hover:text-white p-1 -ml-1"
                 title="Open menu"
             >
-                <span className="text-2xl leading-none">☰</span>
+                <Menu size={24} />
             </button>
             <h1 className="text-lg font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500">Hunter X</h1>
         </div>
@@ -2285,26 +2288,27 @@ const calculateMarketStatus = (prices: number[]) => {
           </div>
         ) : (
           <>
-         {/* 🛫 ATC CONTROL TOWER */}
-<div className={`px-4 py-3 border-b border-slate-700 transition ${
-  runwayStatus === 'active' 
-    ? 'bg-gradient-to-r from-red-900/30 to-orange-900/30' 
+         {/* CONTROL TOWER */}
+<div className={`px-4 py-3 border-b transition ${
+  runwayStatus === 'active'
+    ? 'bg-red-950/20 border-red-900/40'
     : runwayStatus === 'cooldown'
-    ? 'bg-gradient-to-r from-yellow-900/30 to-amber-900/30'
-    : 'bg-gradient-to-r from-green-900/30 to-emerald-900/30'
+    ? 'bg-amber-950/20 border-amber-900/40'
+    : 'bg-slate-900 border-slate-700'
 }`}>
   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
     {/* Left: Runway Status */}
     <div className="flex items-center gap-4">
-      <div className="flex items-center gap-2">
-        <div className={`text-3xl ${runwayStatus === 'active' ? 'animate-pulse' : ''}`}>
-          {runwayStatus === 'active' ? '🔴' : runwayStatus === 'cooldown' ? '🟡' : '🟢'}
-        </div>
+      <div className="flex items-center gap-3">
+        <div className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
+          runwayStatus === 'active' ? 'bg-red-500 animate-pulse' :
+          runwayStatus === 'cooldown' ? 'bg-amber-500' : 'bg-emerald-500'
+        }`} />
         <div>
           <div className={`text-sm font-bold uppercase tracking-wider ${
-            runwayStatus === 'active' ? 'text-red-400' : 
-            runwayStatus === 'cooldown' ? 'text-yellow-400' : 
-            'text-green-400'
+            runwayStatus === 'active' ? 'text-red-400' :
+            runwayStatus === 'cooldown' ? 'text-amber-400' :
+            'text-emerald-400'
           }`}>
             {runwayStatus === 'active' ? 'ACTIVE' : runwayStatus === 'cooldown' ? 'COOLDOWN' : 'CLEAR'}
           </div>
@@ -2325,8 +2329,8 @@ const calculateMarketStatus = (prices: number[]) => {
       
       {/* Next Available Timer */}
         {runwayStatus === 'cooldown' && countdownTime > 0 && (
-          <div className="ml-6 px-3 py-1 bg-yellow-900/30 border border-yellow-600/50 rounded">
-            <div className="text-xs text-yellow-400 font-mono">
+          <div className="ml-6 px-3 py-1 bg-amber-950/40 border border-amber-800/50 rounded">
+            <div className="text-xs text-amber-400 font-mono">
               Next: {Math.floor(countdownTime / 60)}:{(countdownTime % 60).toString().padStart(2, '0')}
             </div>
           </div>
@@ -2398,29 +2402,30 @@ const calculateMarketStatus = (prices: number[]) => {
       )}
       
       {/* The Tower Label */}
-      <div className="text-xs text-slate-500 flex items-center gap-2">
-        <span>🛫 ATC Control Tower</span>
+      <div className="text-xs text-slate-500 flex items-center gap-1.5">
+        <Radar size={13} />
+        <span>Control Tower</span>
       </div>
-      
+
       {/* Vertical Divider */}
       <div className="h-4 w-px bg-slate-700 mx-1"></div>
 
-      {/* ⚙️ SETTINGS */}
+      {/* SETTINGS */}
       <button
         onClick={() => setShowSettings(true)}
         className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-700 rounded transition"
         title="Open Global Settings"
       >
-        <span className="text-lg">⚙️</span>
+        <Settings size={16} />
       </button>
 
       {/* Sign out */}
       <button
         onClick={() => supabase.auth.signOut()}
-        className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-slate-700 rounded transition text-xs font-bold"
+        className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-slate-700 rounded transition"
         title="Sign out"
       >
-        OUT
+        <LogOut size={15} />
       </button>
 
     </div>
@@ -2513,11 +2518,11 @@ const calculateMarketStatus = (prices: number[]) => {
       
       {/* 3. STATUS ICONS */}
       {currentlyScanning === tab.id ? (
-        <span className="text-lg animate-spin ml-2">↻</span>
+        <Loader2 size={14} className="animate-spin ml-2" />
       ) : scanQueue.includes(tab.id) ? (
-        <span className="text-lg opacity-50 ml-2">⏸️</span>
+        <Pause size={14} className="opacity-50 ml-2" />
       ) : tab.monitoring ? (
-        <span className="text-lg ml-2">👁️</span>
+        <Eye size={14} className="ml-2" />
       ) : null}
 
       {/* Item Count */}
@@ -2538,7 +2543,7 @@ const calculateMarketStatus = (prices: number[]) => {
         }`}
         title={tab.monitoring ? 'Stop monitoring' : 'Start monitoring'}
       >
-        {tab.monitoring ? '👁️' : '○'}
+        {tab.monitoring ? <Eye size={13} /> : <EyeOff size={13} />}
       </button>
 
       <button
@@ -2551,29 +2556,29 @@ const calculateMarketStatus = (prices: number[]) => {
         }`}
         title={pinnedSearches.find(p => p.id === tab.id) ? 'Unpin' : 'Pin search'}
       >
-        {pinnedSearches.find(p => p.id === tab.id) ? '⭐' : '☆'}
+        <Star size={13} fill={pinnedSearches.find(p => p.id === tab.id) ? 'currentColor' : 'none'} />
       </button>
 
       {/* Close Button */}
       {searchTabs.length > 1 && (
-        <button 
-          onClick={(e) => { 
-            e.stopPropagation(); 
-            handleCloseTab(tab.id); 
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            handleCloseTab(tab.id);
           }}
           className="ml-1 hover:text-red-400 transition"
         >
-          ✕
+          <X size={13} />
         </button>
       )}
   </div>
 ))}
-  
-  <button 
+
+  <button
     onClick={handleAddTab}
     className="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-slate-300 transition flex items-center gap-2 whitespace-nowrap"
   >
-    <span className="text-lg">+</span>
+    <Plus size={16} />
     <span>New Search</span>
   </button>
 </div>
