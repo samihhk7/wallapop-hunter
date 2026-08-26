@@ -123,6 +123,7 @@ function App() {
   }, []);
   const [mobileKeyword, setMobileKeyword] = useState('');
   const [mobileDeepScan, setMobileDeepScan] = useState(true);
+  const [mobilePages, setMobilePages] = useState(1); // ~40 results per page
   const [mobileSearching, setMobileSearching] = useState(false);
   const [mobileResults, setMobileResults] = useState<any[]>([]);
   const [mobileError, setMobileError] = useState('');
@@ -1329,7 +1330,7 @@ const calculateMarketStatus = (prices: number[]) => {
         mustInclude: '',
         minPrice: mobileMinPrice,
         maxPrice: mobileMaxPrice,
-        depth: 1,
+        depth: mobilePages,
         deepScan: mobileDeepScan,
         searchMode: 'relevance',
         items: [],
@@ -1382,6 +1383,7 @@ const calculateMarketStatus = (prices: number[]) => {
     const hotCount = mobileResults.filter(i => i.is_hot).length;
     return {
       median,
+      average: avgPrice,
       best: prices[0],
       reservedItems,
       reservedAvg,
@@ -1442,9 +1444,10 @@ const calculateMarketStatus = (prices: number[]) => {
     const prices = filteredItems.map(i => parseFloat(i.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0')).filter(p => p > 0);
     if (prices.length === 0) return null;
     prices.sort((a, b) => a - b);
-    
+
     const mid = Math.floor(prices.length / 2);
     const median = prices.length % 2 !== 0 ? prices[mid] : (prices[mid - 1] + prices[mid]) / 2;
+    const average = prices.reduce((a, b) => a + b, 0) / prices.length;
     const reservedItems = filteredItems.filter(i => i.is_reserved);
     const reservedAvg = reservedItems.length > 0 ? reservedItems.reduce((a, b) => a + parseFloat(b.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0'), 0) / reservedItems.length : 0;
 
@@ -1487,9 +1490,10 @@ const calculateMarketStatus = (prices: number[]) => {
     });
     const timeDistData = Object.keys(timeBins).map(h => ({ name: `${h}h ago`, count: timeBins[h] })).sort((a,b) => parseInt(a.name) - parseInt(b.name));
 
-    return { 
-        median: median.toFixed(0), 
-        reservedCount: reservedItems.length, 
+    return {
+        median: median.toFixed(0),
+        average: average.toFixed(0),
+        reservedCount: reservedItems.length,
         reservedAvg: reservedAvg.toFixed(0), 
         reservedItems, 
         priceDistData, 
@@ -1938,6 +1942,27 @@ const calculateMarketStatus = (prices: number[]) => {
                 <span>Deep scan (seller rating, views &amp; likes — a bit slower)</span>
               </label>
 
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>Results: ~{mobilePages * 40} items</span>
+                <div className="flex items-center gap-1 bg-slate-900 border border-slate-600 rounded-lg">
+                  <button
+                    onClick={() => setMobilePages(p => Math.max(1, p - 1))}
+                    disabled={mobilePages <= 1}
+                    className="w-8 h-8 flex items-center justify-center text-slate-300 disabled:text-slate-600"
+                  >
+                    −
+                  </button>
+                  <span className="w-6 text-center font-bold text-white">{mobilePages}</span>
+                  <button
+                    onClick={() => setMobilePages(p => Math.min(5, p + 1))}
+                    disabled={mobilePages >= 5}
+                    className="w-8 h-8 flex items-center justify-center text-slate-300 disabled:text-slate-600"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
               {mobileRecentSearches.length > 0 && (
                 <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1">
                   {mobileRecentSearches.map(kw => (
@@ -1993,6 +2018,10 @@ const calculateMarketStatus = (prices: number[]) => {
                   <div>
                     <div className="text-[10px] text-slate-500 uppercase font-bold">Median</div>
                     <div className="text-lg font-bold text-white">{mobileIntel.median.toFixed(0)} €</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500 uppercase font-bold">Average</div>
+                    <div className="text-lg font-bold text-white">{mobileIntel.average.toFixed(0)} €</div>
                   </div>
                   <div>
                     <div className="text-[10px] text-slate-500 uppercase font-bold">Best Deal</div>
@@ -2865,7 +2894,7 @@ const calculateMarketStatus = (prices: number[]) => {
             <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 shadow-lg">
               <div className="text-slate-400 text-xs uppercase font-bold mb-1">Market Price</div>
               <div className="text-3xl font-bold text-white">{marketStats.median} €</div>
-              <div className="text-xs text-slate-500 mt-2">Median across all items</div>
+              <div className="text-xs text-slate-500 mt-2">Median &middot; Avg {marketStats.average} €</div>
             </div>
             
             <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 shadow-lg">
