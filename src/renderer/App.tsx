@@ -339,6 +339,15 @@ const activeTab = currentSearchTab.viewMode || 'grid';
 // Board and History are global (one watchlist, one history store — not scoped to any
 // search tab), so they live outside the per-tab viewMode instead of being one of its options.
 const [generalView, setGeneralView] = useState<'board' | 'history' | null>(null);
+// Quick-look modal (desktop + mobile share this) — opens in place instead of every
+// click leaving straight to Wallapop.
+const [quickLookItem, setQuickLookItem] = useState<any | null>(null);
+// Bulk select mode (desktop Grid/Table/Fresh)
+const [bulkSelectMode, setBulkSelectMode] = useState(false);
+const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
+// Bulk select mode (mobile quick search)
+const [mobileBulkMode, setMobileBulkMode] = useState(false);
+const [mobileSelectedUrls, setMobileSelectedUrls] = useState<Set<string>>(new Set());
 // --- SCAN QUEUE STATE ---
 const [scanQueue, setScanQueue] = useState<string[]>([]); // Array of tab IDs to scan
 const [currentlyScanning, setCurrentlyScanning] = useState<string | null>(null); // Which tab is scanning now
@@ -1063,6 +1072,37 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       });
   };
 
+  // Generic "N items -> CSV file" used by bulk export (History's own export keeps its own shape)
+  const exportItemsToCsv = (items: any[], filename: string) => {
+      const csvRows = [['Title', 'Price', 'Score', 'Views', 'Likes', 'Link']];
+      items.forEach(i => {
+          csvRows.push([
+              `"${(i.title || '').replace(/"/g, '""')}"`,
+              (i.price || '').toString(),
+              (i.hunterScore ?? '').toString(),
+              (i.views ?? '').toString(),
+              (i.likes ?? '').toString(),
+              i.url,
+          ]);
+      });
+      const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => e.join(",")).join("\n");
+      const link = document.createElement("a");
+      link.setAttribute("href", encodeURI(csvContent));
+      link.setAttribute("download", filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+  };
+
+  // Bulk action primitives — shared by desktop (selectedUrls) and mobile (mobileSelectedUrls)
+  const bulkPin = (items: any[]) => {
+      items.forEach(item => { if (!watchlist.some(w => w.url === item.url)) toggleWatchlist(item); });
+  };
+  const bulkBlacklistSellers = (items: any[]) => {
+      const names = Array.from(new Set(items.map(i => i.sellerName).filter(n => n && n !== 'Unknown')));
+      names.forEach(n => handleBlockSeller(n));
+  };
+
   const moveWatchlistItem = (url: string, toStatus: 'inbox' | 'negotiating' | 'bought') => {
       setWatchlist(prev => prev.map(item => {
         if (item.url !== url) return item;
@@ -1479,7 +1519,11 @@ const calculateMarketStatus = (prices: number[]) => {
         viewMode: 'grid',
       };
       const raw = await runSSEScrape(quickTab);
-      const scored = computeHunterScores(raw, {}).sort((a, b) => (b.hunterScore || 0) - (a.hunterScore || 0));
+      // Feed the same global history store desktop scans use — mobile searches now
+      // count toward price-drop detection, History, and Intel too, not just a
+      // disposable one-off lookup.
+      updateHistory(raw, kw);
+      const scored = computeHunterScores(raw, history).sort((a, b) => (b.hunterScore || 0) - (a.hunterScore || 0));
       setMobileResults(scored);
       setMobileRecentSearches(prev => [kw, ...prev.filter(k => k !== kw)].slice(0, 6));
     } catch (e: any) {
@@ -2135,6 +2179,22 @@ const calculateMarketStatus = (prices: number[]) => {
               </div>
             )}
 
+            {/* SKELETON LOADING */}
+            {mobileSearching && mobileResults.length === 0 && (
+              <div className="space-y-3">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <div key={`skeleton-mobile-${i}`} className="flex gap-3 bg-panel rounded-xl border border-line p-3">
+                    <div className="w-20 h-20 bg-line/60 rounded-lg animate-pulse flex-shrink-0" />
+                    <div className="flex-1 space-y-2 py-1">
+                      <div className="h-3 bg-line/60 rounded animate-pulse" />
+                      <div className="h-3 w-2/3 bg-line/60 rounded animate-pulse" />
+                      <div className="h-5 w-1/3 bg-line/60 rounded animate-pulse mt-2" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* ERROR */}
             {mobileError && !mobileSearching && (
               <div className="bg-red-900/30 border border-red-800 text-red-300 text-sm rounded-xl p-4">{mobileError}</div>
@@ -2234,6 +2294,57 @@ const calculateMarketStatus = (prices: number[]) => {
                   <input type="checkbox" checked={mobileReservedOnly} onChange={(e) => setMobileReservedOnly(e.target.checked)} className="accent-purple-500" />
                   Reserved only
                 </label>
+                <button
+                  onClick={() => {
+                    setMobileBulkMode(v => !v);
+                    setMobileSelectedUrls(new Set());
+                  }}
+                  className={`px-3 rounded-lg text-xs font-bold whitespace-nowrap border ${
+                    mobileBulkMode ? 'bg-accent border-accent text-white' : 'bg-panel border-line text-inksoft'
+                  }`}
+                >
+                  {mobileBulkMode ? 'Cancel' : 'Select'}
+                </button>
+              </div>
+            )}
+
+            {/* BULK ACTION BAR */}
+            {mobileBulkMode && mobileSelectedUrls.size > 0 && (
+              <div className="flex items-center gap-2 bg-panel border border-accent rounded-xl p-3 sticky top-0 z-20">
+                <span className="text-xs font-bold text-ink flex-shrink-0">{mobileSelectedUrls.size} selected</span>
+                <div className="flex gap-2 ml-auto">
+                  <button
+                    onClick={() => {
+                      const items = mobileResults.filter(i => mobileSelectedUrls.has(i.url));
+                      bulkPin(items);
+                      setMobileSelectedUrls(new Set());
+                      setMobileBulkMode(false);
+                    }}
+                    className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-pink-600 text-white"
+                  >
+                    📌 Pin
+                  </button>
+                  <button
+                    onClick={() => {
+                      const items = mobileResults.filter(i => mobileSelectedUrls.has(i.url));
+                      bulkBlacklistSellers(items);
+                      setMobileSelectedUrls(new Set());
+                      setMobileBulkMode(false);
+                    }}
+                    className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-red-600 text-white"
+                  >
+                    🚫 Blacklist Sellers
+                  </button>
+                  <button
+                    onClick={() => {
+                      const items = mobileResults.filter(i => mobileSelectedUrls.has(i.url));
+                      exportItemsToCsv(items, `wallapop-${mobileKeyword || 'export'}.csv`);
+                    }}
+                    className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-line text-ink2"
+                  >
+                    ⬇️ CSV
+                  </button>
+                </div>
               </div>
             )}
 
@@ -2246,23 +2357,59 @@ const calculateMarketStatus = (prices: number[]) => {
                     key={idx}
                     href={item.url}
                     target="_blank"
-                    onClick={() => markAsVisited(item.url)}
-                    className={`flex gap-3 bg-panel rounded-xl border p-3 relative ${item.is_reserved ? 'border-purple-500' : 'border-line'}`}
+                    onClick={(e) => {
+                      if (mobileBulkMode) {
+                        e.preventDefault();
+                        setMobileSelectedUrls(prev => {
+                          const next = new Set(prev);
+                          if (next.has(item.url)) next.delete(item.url); else next.add(item.url);
+                          return next;
+                        });
+                        return;
+                      }
+                      if (e.metaKey || e.ctrlKey) { markAsVisited(item.url); return; }
+                      e.preventDefault();
+                      markAsVisited(item.url);
+                      setQuickLookItem(item);
+                    }}
+                    className={`flex gap-3 bg-panel rounded-xl border p-3 relative ${
+                      mobileSelectedUrls.has(item.url) ? 'border-accent ring-2 ring-accent' :
+                      item.is_reserved ? 'border-purple-500' :
+                      item.hasPriceDrop ? 'border-green-500' : 'border-line'
+                    }`}
                   >
-                    <div className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shadow-lg z-10 ${
-                      item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
-                      item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
-                      'bg-yellow-500 text-black'
-                    }`}>
-                      {item.hunterScore}
-                    </div>
+                    {mobileBulkMode ? (
+                      <div className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg z-10 border-2 ${
+                        mobileSelectedUrls.has(item.url) ? 'bg-accent border-accent text-white' : 'bg-void/80 border-line2'
+                      }`}>
+                        {mobileSelectedUrls.has(item.url) && <span className="text-xs font-bold">✓</span>}
+                      </div>
+                    ) : (
+                      <div className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shadow-lg z-10 ${
+                        item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
+                        item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
+                        'bg-yellow-500 text-black'
+                      }`}>
+                        {item.hunterScore}
+                      </div>
+                    )}
+                    {item.hasPriceDrop && (
+                      <div className="absolute top-9 -left-1 z-10 bg-green-500 text-black text-[9px] font-bold px-2 py-0.5 rounded-r shadow-lg">
+                        -{item.dropAmount}€
+                      </div>
+                    )}
                     <div className="w-20 h-20 bg-void rounded-lg overflow-hidden flex-shrink-0">
                       {item.image ? <img src={item.image} className="w-full h-full object-cover" /> : <div className="flex h-full items-center justify-center text-[10px] text-line2">NO IMAGE</div>}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-semibold text-ink leading-tight line-clamp-2">{item.title}</div>
                       <div className="flex items-center justify-between mt-1.5">
-                        <span className="text-lg font-bold text-green-400">{item.price}</span>
+                        <div className="flex items-baseline gap-1.5">
+                          {item.hasPriceDrop && (
+                            <span className="text-[11px] text-inkfaint line-through">{(parseFloat(item.price) + item.dropAmount).toFixed(0)}€</span>
+                          )}
+                          <span className="text-lg font-bold text-green-400">{item.price}</span>
+                        </div>
                         {item.is_reserved && <span className="text-[9px] bg-purple-600 px-1.5 py-0.5 rounded text-white font-bold">RESERVED</span>}
                       </div>
                       <div className="flex items-center gap-3 text-[11px] text-inkfaint font-mono mt-1">
@@ -2273,19 +2420,30 @@ const calculateMarketStatus = (prices: number[]) => {
                         )}
                       </div>
                     </div>
-                    <button
-                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); shareItem(item); }}
-                      className="absolute top-2 right-11 w-7 h-7 rounded-full flex items-center justify-center shadow-lg bg-void/80 text-inksoft"
-                      title="Share"
-                    >
-                      📤
-                    </button>
-                    <button
-                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleWatchlist(item); }}
-                      className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w => w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-void/80 text-inksoft'}`}
-                    >
-                      📌
-                    </button>
+                    {!mobileBulkMode && (
+                      <>
+                        <button
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (item.sellerName && item.sellerName !== 'Unknown') handleBlockSeller(item.sellerName); }}
+                          className="absolute top-2 right-20 w-7 h-7 rounded-full flex items-center justify-center shadow-lg bg-void/80 text-inksoft"
+                          title="Block seller"
+                        >
+                          🚫
+                        </button>
+                        <button
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); shareItem(item); }}
+                          className="absolute top-2 right-11 w-7 h-7 rounded-full flex items-center justify-center shadow-lg bg-void/80 text-inksoft"
+                          title="Share"
+                        >
+                          📤
+                        </button>
+                        <button
+                          onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleWatchlist(item); }}
+                          className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w => w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-void/80 text-inksoft'}`}
+                        >
+                          📌
+                        </button>
+                      </>
+                    )}
                   </a>
                 ))}
               </div>
@@ -2641,6 +2799,19 @@ const calculateMarketStatus = (prices: number[]) => {
                 <Trash2 size={11} /> Clear
               </button>
             )}
+            {filteredItems.length > 0 && (activeTab === 'grid' || activeTab === 'table' || activeTab === 'fresh') && (
+              <button
+                onClick={() => {
+                  setBulkSelectMode(v => !v);
+                  setSelectedUrls(new Set());
+                }}
+                className={`ml-1 text-[10px] px-3 py-1.5 rounded border transition uppercase font-bold tracking-wider ${
+                  bulkSelectMode ? 'bg-accent border-accent text-white' : 'bg-panel hover:bg-line text-inkfaint hover:text-white border-line'
+                }`}
+              >
+                {bulkSelectMode ? 'Cancel' : 'Select'}
+              </button>
+            )}
           </div>
           </div>
           <div className="flex bg-void p-1 rounded-lg border border-line overflow-x-auto max-w-full">
@@ -2741,6 +2912,52 @@ const calculateMarketStatus = (prices: number[]) => {
                     </label>
                 </div>
             </div>
+        )}
+
+        {/* BULK ACTION BAR */}
+        {bulkSelectMode && selectedUrls.size > 0 && (
+          <div className="bg-void/80 border-t border-accent px-4 sm:px-6 py-2.5 flex items-center gap-3 sticky top-0 z-20">
+            <span className="text-xs font-bold text-ink">{selectedUrls.size} selected</span>
+            <div className="flex items-center gap-2 ml-auto">
+              <button
+                onClick={() => {
+                  const items = sortedItems.filter(i => selectedUrls.has(i.url));
+                  bulkPin(items);
+                  setSelectedUrls(new Set());
+                  setBulkSelectMode(false);
+                }}
+                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-pink-600 text-white hover:opacity-90 transition"
+              >
+                📌 Pin All
+              </button>
+              <button
+                onClick={() => {
+                  const items = sortedItems.filter(i => selectedUrls.has(i.url));
+                  bulkBlacklistSellers(items);
+                  setSelectedUrls(new Set());
+                  setBulkSelectMode(false);
+                }}
+                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-red-600 text-white hover:opacity-90 transition"
+              >
+                🚫 Blacklist Sellers
+              </button>
+              <button
+                onClick={() => {
+                  const items = sortedItems.filter(i => selectedUrls.has(i.url));
+                  exportItemsToCsv(items, `wallapop-${currentSearchTab?.keyword || 'export'}.csv`);
+                }}
+                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-line text-ink2 hover:bg-line2 transition"
+              >
+                ⬇️ Export CSV
+              </button>
+              <button
+                onClick={() => setSelectedUrls(new Set())}
+                className="text-xs font-bold px-3 py-1.5 rounded-lg text-inkfaint hover:text-white transition"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
         )}
         </div>
         )}
@@ -3300,29 +3517,48 @@ const calculateMarketStatus = (prices: number[]) => {
                      </div>
                  )}
                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                 {sortedItems.length === 0 ? <div className="col-span-full text-center text-inkfaint py-20">No fresh items found.</div> : (
+                 {sortedItems.length === 0 && !loading ? <div className="col-span-full text-center text-inkfaint py-20">No fresh items found.</div> : (
                     sortedItems.map((item, idx) => (
-                        <div 
-                            key={idx} 
-                            // UPDATED: Dynamic Border Color (Purple if Reserved, otherwise Amber)
-                            className={`block bg-panel rounded-xl overflow-hidden border group hover:-translate-y-1 hover:shadow-2xl transition relative ${item.is_reserved ? 'border-purple-500 shadow-purple-900/20' : 'border-amber-500 shadow-amber-900/10'}`}
+                        <div
+                            key={idx}
+                            onContextMenu={(e) => {
+                                e.preventDefault();
+                                handleBlockSeller(item.sellerName);
+                            }}
+                            className={`block bg-panel rounded-xl overflow-hidden border group hover:-translate-y-1 hover:shadow-2xl transition relative ${
+                                selectedUrls.has(item.url) ? 'border-accent shadow-accent/20 ring-2 ring-accent' :
+                                item.is_reserved ? 'border-purple-500 shadow-purple-900/20' :
+                                item.hasPriceDrop ? 'border-green-500 shadow-green-900/20' : 'border-amber-500 shadow-amber-900/10'
+                            }`}
                         >
                            {/* Add to Watchlist Button */}
-                           <button 
+                           <button
                                 onClick={(e) => { e.preventDefault(); toggleWatchlist(item); }}
                                 className={`absolute top-3 right-3 z-30 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w=>w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-void/80 text-inksoft hover:text-white'}`}
                            >
                                📌
                            </button>
 
-                           <a href={item.url} 
-                              target="_blank" 
-                              // 👇 1. SAFE CLICK HANDLER (Prevents Crash)
-                              onClick={() => markAsVisited(item.url)} 
-                              // 👇 2. RELATIVE POSITIONING (For the Badge)
+                           <a href={item.url}
+                              target="_blank"
+                              onClick={(e) => {
+                                  if (bulkSelectMode) {
+                                      e.preventDefault();
+                                      setSelectedUrls(prev => {
+                                          const next = new Set(prev);
+                                          if (next.has(item.url)) next.delete(item.url); else next.add(item.url);
+                                          return next;
+                                      });
+                                      return;
+                                  }
+                                  if (e.metaKey || e.ctrlKey) { markAsVisited(item.url); return; }
+                                  e.preventDefault();
+                                  markAsVisited(item.url);
+                                  setQuickLookItem(item);
+                              }}
                               className="block relative"
                           >
-                              {/* 👇 3. NEW "SEEN" BADGE */}
+                              {/* SEEN BADGE */}
                               {visitedUrls.has(item.url) && (
                                   <div className="absolute inset-0 z-50 pointer-events-none flex items-center justify-center">
                                       <div className="bg-void/90 border border-inkfaint text-ink2 px-3 py-1 rounded-full text-xs font-bold uppercase shadow-2xl backdrop-blur-md transform -rotate-12">
@@ -3331,10 +3567,25 @@ const calculateMarketStatus = (prices: number[]) => {
                                   </div>
                               )}
 
-                              {/* Time Badge (Left) - Kept Same */}
-                              <div className="absolute top-3 left-3 bg-amber-500 text-black text-xs font-bold px-2 py-1 rounded shadow-lg z-20">
-                                  {getDynamicTimeAgo(item)}
-                              </div>
+                              {/* Time Badge / Bulk Checkbox (Left) */}
+                              {bulkSelectMode ? (
+                                  <div className={`absolute top-3 left-3 w-8 h-8 rounded-full flex items-center justify-center shadow-lg z-20 border-2 ${
+                                      selectedUrls.has(item.url) ? 'bg-accent border-accent text-white' : 'bg-void/80 border-line2'
+                                  }`}>
+                                      {selectedUrls.has(item.url) && <span className="text-sm font-bold">✓</span>}
+                                  </div>
+                              ) : (
+                                  <div className="absolute top-3 left-3 bg-amber-500 text-black text-xs font-bold px-2 py-1 rounded shadow-lg z-20">
+                                      {getDynamicTimeAgo(item)}
+                                  </div>
+                              )}
+
+                              {/* PRICE-DROP RIBBON */}
+                              {item.hasPriceDrop && (
+                                  <div className="absolute top-11 -left-1 z-20 bg-green-500 text-black text-[9px] font-bold px-2.5 py-0.5 rounded-r shadow-lg">
+                                      -{item.dropAmount}€
+                                  </div>
+                              )}
 
                               {/* RESERVED Badge (Center) - Kept Same */}
                               {item.is_reserved && (
@@ -3349,7 +3600,12 @@ const calculateMarketStatus = (prices: number[]) => {
                                <div className="p-4">
                                    <h3 className="font-semibold text-sm h-10 overflow-hidden text-ink leading-tight mb-3" title={item.title}>{item.title}</h3>
                                    <div className="flex justify-between items-center mb-2">
-                                        <span className={`text-lg font-bold ${item.is_reserved ? 'text-purple-400' : 'text-green-400'}`}>{item.price}</span>
+                                        <div className="flex items-baseline gap-1.5">
+                                            {item.hasPriceDrop && (
+                                                <span className="text-xs text-inkfaint line-through">{(parseFloat(item.price) + item.dropAmount).toFixed(0)}€</span>
+                                            )}
+                                            <span className={`text-lg font-bold ${item.is_reserved ? 'text-purple-400' : 'text-green-400'}`}>{item.price}</span>
+                                        </div>
                                         <span className="text-xs text-inksoft font-mono">Score: {item.hunterScore}</span>
                                    </div>
                                    <div className="flex justify-between items-center border-t border-line pt-3 text-xs text-inkfaint font-mono">
@@ -3363,6 +3619,16 @@ const calculateMarketStatus = (prices: number[]) => {
                         </div>
                      ))
                  )}
+                 {loading && sortedItems.length === 0 && Array.from({ length: 8 }).map((_, i) => (
+                     <div key={`skeleton-fresh-${i}`} className="bg-panel rounded-xl overflow-hidden border border-line">
+                         <div className="h-48 bg-line/60 animate-pulse" />
+                         <div className="p-4 space-y-2">
+                             <div className="h-3 bg-line/60 rounded animate-pulse" />
+                             <div className="h-3 w-2/3 bg-line/60 rounded animate-pulse" />
+                             <div className="h-5 w-1/3 bg-line/60 rounded animate-pulse mt-3" />
+                         </div>
+                     </div>
+                 ))}
                  </div>
              </div>
           )}
@@ -3375,6 +3641,7 @@ const calculateMarketStatus = (prices: number[]) => {
                  <table className="w-full text-left">
                     <thead className="bg-void/80 text-inksoft text-xs uppercase border-b border-line">
                         <tr>
+                            {bulkSelectMode && <th className="p-4 w-8"></th>}
                             <th className="p-4">Score</th>
                             <th className="p-4">Thumb</th>
                             <th className="p-4">Details</th>
@@ -3386,12 +3653,35 @@ const calculateMarketStatus = (prices: number[]) => {
                     </thead>
                     <tbody className="divide-y divide-line">
                         {sortedItems.map((item, idx) => (
-                            <tr key={idx} className={`hover:bg-line/30 ${item.is_reserved ? 'bg-purple-900/20' : ''}`}>
+                            <tr
+                                key={idx}
+                                onContextMenu={(e) => { e.preventDefault(); handleBlockSeller(item.sellerName); }}
+                                onClick={() => {
+                                    if (!bulkSelectMode) return;
+                                    setSelectedUrls(prev => {
+                                        const next = new Set(prev);
+                                        if (next.has(item.url)) next.delete(item.url); else next.add(item.url);
+                                        return next;
+                                    });
+                                }}
+                                className={`hover:bg-line/30 ${bulkSelectMode ? 'cursor-pointer' : ''} ${
+                                    selectedUrls.has(item.url) ? 'bg-accent/10' : item.is_reserved ? 'bg-purple-900/20' : ''
+                                }`}
+                            >
+                                {bulkSelectMode && (
+                                    <td className="p-3">
+                                        <div className={`w-5 h-5 rounded flex items-center justify-center border-2 ${
+                                            selectedUrls.has(item.url) ? 'bg-accent border-accent text-white' : 'border-line2'
+                                        }`}>
+                                            {selectedUrls.has(item.url) && <span className="text-[10px] font-bold">✓</span>}
+                                        </div>
+                                    </td>
+                                )}
                                 {/* UPDATED COLOR LOGIC FOR 0-10 SCORE */}
                                 <td className="p-3">
                                     <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ${
-                                        item.hunterScore >= 7.5 ? 'bg-green-500 text-black' : 
-                                        item.hunterScore <= 3.0 ? 'bg-red-500 text-white' : 
+                                        item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
+                                        item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
                                         'bg-yellow-500 text-black'
                                     }`}>
                                         {item.hunterScore}
@@ -3402,7 +3692,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                     <div className="font-medium text-ink text-sm truncate max-w-xs" title={item.title}>{item.title}</div>
                                     <div className="flex space-x-1 mt-1">
                                         {item.isRisky && <span className="text-[9px] bg-red-600 px-1 rounded text-white font-bold">⚠️ RISKY</span>}
-                                        {item.hasPriceDrop && <span className="text-[9px] bg-green-600 px-1 rounded text-white font-bold">📉 DROP</span>}
+                                        {item.hasPriceDrop && <span className="text-[9px] bg-green-600 px-1 rounded text-white font-bold">📉 -{item.dropAmount}€</span>}
                                         {item.is_reserved && <span className="text-[9px] bg-purple-600 px-1 rounded text-white font-bold">RESERVED</span>}
                                     </div>
                                 </td>
@@ -3413,10 +3703,28 @@ const calculateMarketStatus = (prices: number[]) => {
                                 <td className="p-3 text-xs text-ink2 font-mono">
                                     {getDynamicTimeAgo(item)}
                                 </td>
-                                <td className="p-3 font-bold text-green-400">{item.price}</td>
-                                <td className="p-3 flex gap-2">
-                                    <a href={item.url} target="_blank" className="text-accent-light text-sm hover:underline">Open</a>
+                                <td className="p-3 font-bold">
+                                    {item.hasPriceDrop && (
+                                        <span className="text-inkfaint line-through text-xs mr-1.5">{(parseFloat(item.price) + item.dropAmount).toFixed(0)}€</span>
+                                    )}
+                                    <span className="text-green-400">{item.price}</span>
+                                </td>
+                                <td className="p-3 flex gap-2" onClick={(e) => e.stopPropagation()}>
+                                    <button
+                                        onClick={() => { markAsVisited(item.url); setQuickLookItem(item); }}
+                                        className="text-accent-light text-sm hover:underline"
+                                    >
+                                        Look
+                                    </button>
+                                    <a href={item.url} target="_blank" onClick={() => markAsVisited(item.url)} className="text-accent-light text-sm hover:underline">Open</a>
                                     <button onClick={() => toggleWatchlist(item)} className="text-pink-400 text-sm hover:text-pink-300">📌</button>
+                                </td>
+                            </tr>
+                        ))}
+                        {loading && sortedItems.length === 0 && Array.from({ length: 6 }).map((_, i) => (
+                            <tr key={`skeleton-table-${i}`}>
+                                <td className="p-3" colSpan={bulkSelectMode ? 7 : 6}>
+                                    <div className="h-8 bg-line/60 rounded animate-pulse" />
                                 </td>
                             </tr>
                         ))}
@@ -3425,30 +3733,47 @@ const calculateMarketStatus = (prices: number[]) => {
               )}
 
               {activeTab === 'grid' && sortedItems.map((item, idx) => (
-                 <div 
-                    key={idx} 
-                    // 👇 1. ADD THIS RIGHT-CLICK EVENT
+                 <div
+                    key={idx}
                     onContextMenu={(e) => {
-                        e.preventDefault(); 
+                        e.preventDefault();
                         handleBlockSeller(item.sellerName);
                     }}
-                 className={`block bg-panel rounded-xl overflow-hidden border group hover:-translate-y-1 hover:shadow-2xl transition relative ${item.is_reserved ? 'border-purple-500 shadow-purple-900/20' : item.hunterScore >= 80 ? 'border-green-500 shadow-green-900/20' : 'border-line'}`}>
+                 className={`block bg-panel rounded-xl overflow-hidden border group hover:-translate-y-1 hover:shadow-2xl transition relative ${
+                    selectedUrls.has(item.url) ? 'border-accent shadow-accent/20 ring-2 ring-accent' :
+                    item.is_reserved ? 'border-purple-500 shadow-purple-900/20' :
+                    item.hasPriceDrop ? 'border-green-500 shadow-green-900/20' :
+                    item.hunterScore >= 80 ? 'border-green-500 shadow-green-900/20' : 'border-line'
+                 }`}>
                     {/* Watchlist Btn */}
-                    <button 
+                    <button
                         onClick={(e) => { e.preventDefault(); toggleWatchlist(item); }}
                         className={`absolute top-3 right-3 z-30 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w=>w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-void/80 text-inksoft hover:text-white'}`}
                     >
                         📌
                     </button>
 
-                    <a href={item.url} 
-                       target="_blank" 
-                       // 👇 1. TRIGGER THE MEMORY (Safe version)
-                       onClick={() => markAsVisited(item.url)}
-                       // 👇 2. MAKE RELATIVE so the badge sits inside
+                    <a href={item.url}
+                       target="_blank"
+                       onClick={(e) => {
+                           if (bulkSelectMode) {
+                               e.preventDefault();
+                               setSelectedUrls(prev => {
+                                   const next = new Set(prev);
+                                   if (next.has(item.url)) next.delete(item.url); else next.add(item.url);
+                                   return next;
+                               });
+                               return;
+                           }
+                           // Cmd/Ctrl/middle-click still opens Wallapop directly in a new tab
+                           if (e.metaKey || e.ctrlKey) { markAsVisited(item.url); return; }
+                           e.preventDefault();
+                           markAsVisited(item.url);
+                           setQuickLookItem(item);
+                       }}
                        className="block relative"
                     >
-                        {/* 👇 3. THE "SEEN" BADGE */}
+                        {/* SEEN BADGE */}
                         {visitedUrls.has(item.url) && (
                             <div className="absolute inset-0 z-50 pointer-events-none flex items-center justify-center">
                                 <div className="bg-void/90 border border-inkfaint text-ink2 px-3 py-1 rounded-full text-xs font-bold uppercase shadow-2xl backdrop-blur-md transform -rotate-12">
@@ -3457,15 +3782,30 @@ const calculateMarketStatus = (prices: number[]) => {
                             </div>
                         )}
 
-                        {/* SCORE BUBBLE */}
-                        <div className={`absolute top-3 left-3 w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shadow-lg z-20 ${
-                            item.hunterScore >= 7.5 ? 'bg-green-500 text-black' : 
-                            item.hunterScore <= 3.0 ? 'bg-red-500 text-white' : 
-                            'bg-yellow-500 text-black'
-                        }`}>
-                            {item.hunterScore}
-                        </div>
-                        
+                        {/* SCORE BUBBLE / BULK CHECKBOX */}
+                        {bulkSelectMode ? (
+                            <div className={`absolute top-3 left-3 w-8 h-8 rounded-full flex items-center justify-center shadow-lg z-20 border-2 ${
+                                selectedUrls.has(item.url) ? 'bg-accent border-accent text-white' : 'bg-void/80 border-line2'
+                            }`}>
+                                {selectedUrls.has(item.url) && <span className="text-sm font-bold">✓</span>}
+                            </div>
+                        ) : (
+                            <div className={`absolute top-3 left-3 w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shadow-lg z-20 ${
+                                item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
+                                item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
+                                'bg-yellow-500 text-black'
+                            }`}>
+                                {item.hunterScore}
+                            </div>
+                        )}
+
+                        {/* PRICE-DROP RIBBON */}
+                        {item.hasPriceDrop && (
+                            <div className="absolute top-11 -left-1 z-20 bg-green-500 text-black text-[9px] font-bold px-2.5 py-0.5 rounded-r shadow-lg">
+                                -{item.dropAmount}€
+                            </div>
+                        )}
+
                         {/* IMAGE (With Fade Effect) */}
                         <div className={`h-48 overflow-hidden bg-void relative transition duration-500 ${
                             visitedUrls.has(item.url) ? 'opacity-40 grayscale' : 'opacity-90 group-hover:opacity-100'
@@ -3473,14 +3813,16 @@ const calculateMarketStatus = (prices: number[]) => {
                             {item.image ? <img src={item.image} className="w-full h-full object-cover"/> : <div className="flex h-full items-center justify-center text-xs text-line2">NO IMAGE</div>}
                             {item.time_ago && <div className="absolute bottom-0 w-full bg-gradient-to-t from-black/80 to-transparent p-3 pt-8"><span className="text-xs text-white">🕒 {getDynamicTimeAgo(item)}</span></div>}
                         </div>
-                        
+
                         {/* CARD CONTENT */}
                         <div className="p-4">
                             <h3 className="font-semibold text-sm h-10 overflow-hidden text-ink leading-tight mb-3" title={item.title}>{item.title}</h3>
                             <div className="flex justify-between items-center mb-2">
-                                <div className="flex flex-col">
+                                <div className="flex items-baseline gap-1.5">
+                                    {item.hasPriceDrop && (
+                                        <span className="text-xs text-inkfaint line-through">{(parseFloat(item.price) + item.dropAmount).toFixed(0)}€</span>
+                                    )}
                                     <span className="text-lg font-bold text-green-400">{item.price}</span>
-                                    {item.hasPriceDrop && <span className="text-[10px] text-green-400 font-bold">📉 Dropped {item.dropAmount}€</span>}
                                 </div>
                                 <div className="text-xs text-right text-inksoft">
                                     <div className="text-ink2">{item.sellerName}</div>
@@ -3498,6 +3840,16 @@ const calculateMarketStatus = (prices: number[]) => {
                     </a>
                  </div>
               ))}
+              {loading && sortedItems.length === 0 && Array.from({ length: 8 }).map((_, i) => (
+                  <div key={`skeleton-${i}`} className="bg-panel rounded-xl overflow-hidden border border-line">
+                      <div className="h-48 bg-line/60 animate-pulse" />
+                      <div className="p-4 space-y-2">
+                          <div className="h-3 bg-line/60 rounded animate-pulse" />
+                          <div className="h-3 w-2/3 bg-line/60 rounded animate-pulse" />
+                          <div className="h-5 w-1/3 bg-line/60 rounded animate-pulse mt-3" />
+                      </div>
+                  </div>
+              ))}
             </div>
           )}
 
@@ -3510,6 +3862,92 @@ const calculateMarketStatus = (prices: number[]) => {
         </div>
           </>
         )}
+
+          {/* === QUICK-LOOK MODAL === */}
+          {/* Shared by desktop and mobile — clicking a card opens this instead of
+              leaving straight to Wallapop; "Open on Wallapop" here is the real exit. */}
+          {quickLookItem && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 sm:p-10 animate-fade-in"
+              onClick={() => setQuickLookItem(null)}
+            >
+              <div
+                className="bg-panel w-full max-w-2xl rounded-2xl border border-line shadow-2xl overflow-hidden flex flex-col sm:flex-row animate-pop-in max-h-[90vh]"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="sm:w-2/5 flex-shrink-0 bg-void h-48 sm:h-auto relative">
+                  {quickLookItem.image ? (
+                    <img src={quickLookItem.image} className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="flex h-full items-center justify-center text-xs text-line2">NO IMAGE</div>
+                  )}
+                  <button
+                    onClick={() => setQuickLookItem(null)}
+                    className="absolute top-3 right-3 w-8 h-8 rounded-full bg-void/80 text-inksoft hover:text-white flex items-center justify-center sm:hidden"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="flex-1 p-5 flex flex-col gap-3 overflow-y-auto min-w-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="text-base font-semibold text-ink leading-snug">{quickLookItem.title}</h3>
+                    <button
+                      onClick={() => setQuickLookItem(null)}
+                      className="hidden sm:flex text-inkfaint hover:text-white flex-shrink-0"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="text-2xl font-bold text-ink">{quickLookItem.price}</span>
+                    {quickLookItem.hunterScore !== undefined && (
+                      <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                        quickLookItem.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
+                        quickLookItem.hunterScore <= 3.0 ? 'bg-red-500 text-white' : 'bg-yellow-500 text-black'
+                      }`}>
+                        {quickLookItem.hunterScore}
+                      </span>
+                    )}
+                    {quickLookItem.is_reserved && (
+                      <span className="text-[10px] bg-purple-600 px-2 py-0.5 rounded-full text-white font-bold">RESERVED</span>
+                    )}
+                  </div>
+                  {quickLookItem.description && (
+                    <p className="text-xs text-inksoft leading-relaxed line-clamp-6">{quickLookItem.description}</p>
+                  )}
+                  <div className="flex items-center gap-3 text-xs text-inkfaint font-mono">
+                    <span>👁️ {quickLookItem.views ?? 0}</span>
+                    <span>❤️ {quickLookItem.likes ?? 0}</span>
+                  </div>
+                  {quickLookItem.sellerName && quickLookItem.sellerName !== 'Unknown' && (
+                    <div className="flex items-center gap-2 text-xs text-inksoft pt-3 border-t border-line mt-auto">
+                      <div className="w-6 h-6 rounded-full bg-line2 flex-shrink-0" />
+                      <span className="text-ink2">{quickLookItem.sellerName}</span>
+                      <span>· {quickLookItem.sellerRating ?? 0}★ ({quickLookItem.sellerReviews ?? 0})</span>
+                    </div>
+                  )}
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      onClick={() => toggleWatchlist(quickLookItem)}
+                      className={`flex-1 text-center text-xs font-bold py-2.5 rounded-lg transition ${
+                        watchlist.some(w => w.url === quickLookItem.url) ? 'bg-pink-600 text-white' : 'bg-line text-ink2 hover:bg-line2'
+                      }`}
+                    >
+                      📌 {watchlist.some(w => w.url === quickLookItem.url) ? 'Pinned' : 'Pin'}
+                    </button>
+                    <a
+                      href={quickLookItem.url}
+                      target="_blank"
+                      onClick={() => markAsVisited(quickLookItem.url)}
+                      className="flex-1 text-center text-xs font-bold py-2.5 rounded-lg bg-gradient-to-r from-accent to-accent-dark text-white hover:opacity-90 transition"
+                    >
+                      Open on Wallapop →
+                    </a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* === ⚙️ GLOBAL SETTINGS MODAL (FULL VERSION) === */}
           {/* Rendered outside the mobile/desktop branch so it's reachable from both */}
@@ -3735,6 +4173,33 @@ const calculateMarketStatus = (prices: number[]) => {
                             </div>
                         </div>
                     </div>
+                </div>
+
+                {/* 2b. SELLER BLACKLIST MANAGER */}
+                <div className="bg-panel p-8 rounded-xl border border-line">
+                  <h3 className="text-2xl font-bold mb-2 flex items-center gap-3 text-white">
+                    <span>🚫</span>
+                    <span>Seller Blacklist</span>
+                  </h3>
+                  <p className="text-inksoft text-sm mb-6">Blocked sellers are filtered out of every search, everywhere. Right-click (desktop) or the 🚫 button (mobile) on any listing to block its seller.</p>
+                  {sellerBlacklist.length === 0 ? (
+                    <div className="text-inkfaint text-sm py-6 text-center border border-dashed border-line rounded-lg">No sellers blocked yet.</div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {sellerBlacklist.map((name) => (
+                        <div key={name} className="flex items-center gap-2 bg-void border border-line rounded-full pl-3 pr-1 py-1">
+                          <span className="text-sm text-ink2">{name}</span>
+                          <button
+                            onClick={() => setSellerBlacklist(prev => prev.filter(n => n !== name))}
+                            className="w-6 h-6 rounded-full flex items-center justify-center text-inkfaint hover:text-red-400 hover:bg-red-900/30 transition"
+                            title={`Unblock ${name}`}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* 3. SYSTEM ACTIONS FOOTER */}
