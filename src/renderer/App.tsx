@@ -913,9 +913,34 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
 
   // Debounce helper: only fires after changes settle for `delay` ms
   const debounceRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const pendingSaveRef = useRef<Record<string, () => void>>({});
   const debounced = useCallback((key: string, fn: () => void, delay = 1500) => {
     clearTimeout(debounceRef.current[key]);
-    debounceRef.current[key] = setTimeout(fn, delay);
+    pendingSaveRef.current[key] = fn;
+    debounceRef.current[key] = setTimeout(() => {
+      delete pendingSaveRef.current[key];
+      fn();
+    }, delay);
+  }, []);
+
+  // A reload/tab-close within the debounce window would otherwise silently drop
+  // whatever hadn't saved yet (setTimeout doesn't survive navigation) — e.g. renaming
+  // a tab and reloading a second later. Flush any pending saves immediately instead.
+  useEffect(() => {
+    const flushPendingSaves = () => {
+      Object.keys(debounceRef.current).forEach(key => {
+        clearTimeout(debounceRef.current[key]);
+        const fn = pendingSaveRef.current[key];
+        if (fn) { delete pendingSaveRef.current[key]; fn(); }
+      });
+    };
+    const onVisibilityChange = () => { if (document.visibilityState === 'hidden') flushPendingSaves(); };
+    window.addEventListener('beforeunload', flushPendingSaves);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', flushPendingSaves);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
 
   // Save history after scans (heavy, batch upsert)
@@ -942,7 +967,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
         sort_order: i,
       }));
       db.saveSearchTabs(dbTabs as any);
-    });
+    }, 500);
   }, [searchTabs, isHydrated]);
 
   // Save user settings (blacklist, weights, scan settings)
