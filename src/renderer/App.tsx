@@ -1654,12 +1654,12 @@ const calculateMarketStatus = (prices: number[]) => {
       return Array.from(set).sort();
   }, [history]);
   return (
-    <div className="flex h-screen bg-slate-900 text-slate-100 font-sans">
+    <div className="flex h-screen bg-void text-ink font-sans">
 
       {/* 🏰 EMPIRE: full-screen overlay */}
       {activeSection === 'empire' && (
         <div className="absolute inset-0 z-50 overflow-auto">
-          <Suspense fallback={<div className="h-full w-full flex items-center justify-center bg-slate-900 text-slate-500">Loading Empire…</div>}>
+          <Suspense fallback={<div className="h-full w-full flex items-center justify-center bg-void text-inkfaint">Loading Empire…</div>}>
             <InvestmentTracker darkMode={true} onBack={() => setActiveSection('hunter')} />
           </Suspense>
         </div>
@@ -1674,14 +1674,14 @@ const calculateMarketStatus = (prices: number[]) => {
       )}
 
       {/* --- SIDEBAR --- */}
-      <div className={`fixed inset-y-0 left-0 z-40 w-80 max-w-[85vw] bg-slate-800 flex flex-col border-r border-slate-700 shadow-xl transform transition-transform duration-200 lg:static lg:z-10 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <div className={`fixed inset-y-0 left-0 z-40 w-80 max-w-[85vw] bg-panel flex flex-col border-r border-line shadow-xl transform transition-transform duration-200 lg:static lg:z-10 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
 
         {/* 1. HEADER TITLE */}
         <div className="p-6 pb-2 flex items-center justify-between">
-            <h1 className="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500">Hunter X</h1>
+            <h1 className="text-3xl font-display font-bold text-transparent bg-clip-text bg-gradient-to-r from-accent-light to-accent-dark">Hunter X</h1>
             <button
                 onClick={() => setMobileSidebarOpen(false)}
-                className="lg:hidden text-slate-400 hover:text-white px-2"
+                className="lg:hidden text-inksoft hover:text-white px-2"
                 title="Close menu"
             >
                 <X size={22} />
@@ -1689,13 +1689,13 @@ const calculateMarketStatus = (prices: number[]) => {
         </div>
 
         {/* 2. MODE SWITCHER (HUNTER vs EMPIRE) */}
-        <div className="px-4 py-2 space-y-2 mb-2 border-b border-slate-700 pb-6">
+        <div className="px-4 py-2 space-y-2 mb-2 border-b border-line pb-6">
             <button
                 onClick={() => { setActiveSection('hunter'); setMobileSidebarOpen(false); }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
                     activeSection === 'hunter'
-                    ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/50'
-                    : 'text-slate-400 hover:bg-slate-700 hover:text-white'
+                    ? 'bg-accent text-white shadow-lg shadow-accent-dark/50'
+                    : 'text-inksoft hover:bg-line hover:text-white'
                 }`}
             >
                 <Crosshair size={20} strokeWidth={2} />
@@ -1710,7 +1710,7 @@ const calculateMarketStatus = (prices: number[]) => {
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
                     activeSection === 'empire' 
                     ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/50' 
-                    : 'text-slate-400 hover:bg-slate-700 hover:text-white'
+                    : 'text-inksoft hover:bg-line hover:text-white'
                 }`}
             >
                 <Crown size={20} strokeWidth={2} />
@@ -1724,14 +1724,14 @@ const calculateMarketStatus = (prices: number[]) => {
         {/* 3. CONDITIONAL CONTENT AREA */}
         {activeSection === 'hunter' ? (
             // 🅰️ HUNTER MODE: SHOW SEARCH INPUTS
-            <div className="px-6 pb-6 overflow-y-auto flex-1 scrollbar-thin scrollbar-thumb-slate-600">
+            <div className="px-6 pb-6 overflow-y-auto flex-1 scrollbar-thin scrollbar-thumb-line2">
                 
                 <div className="space-y-5">
                     {/* Target input */}
                     <div>
-                        <label className="text-xs font-bold text-slate-400 uppercase">Target</label>
+                        <label className="text-xs font-bold text-inksoft uppercase">Target</label>
                         <input 
-                            className="w-full bg-slate-700 p-3 rounded-lg border border-slate-600 mt-1" 
+                            className="w-full bg-line p-3 rounded-lg border border-line2 mt-1" 
                             value={currentSearchTab.keyword} 
                             onChange={(e) => {
                                 const newKeyword = e.target.value;
@@ -1744,7 +1744,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     </div>
 
                     {/* Search Mode */}
-                    <div className="bg-slate-700/50 p-1 rounded-lg flex text-xs font-bold uppercase">
+                    <div className="bg-line/50 p-1 rounded-lg flex text-xs font-bold uppercase">
                         <button 
                             onClick={() => {
                             setSearchMode('relevance');
@@ -1752,7 +1752,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                 t.id === activeTabId ? {...t, searchMode: 'relevance'} : t
                             ));
                             }} 
-                            className={`flex-1 py-2 rounded transition ${currentSearchTab.searchMode === 'relevance' ? 'bg-slate-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+                            className={`flex-1 py-2 rounded transition ${currentSearchTab.searchMode === 'relevance' ? 'bg-line2 text-white shadow' : 'text-inksoft hover:text-white'}`}
                         >
                             Default
                         </button>
@@ -1763,7 +1763,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                 t.id === activeTabId ? {...t, searchMode: 'newest'} : t
                             ));
                             }} 
-                            className={`flex-1 py-2 rounded transition ${currentSearchTab.searchMode === 'newest' ? 'bg-amber-600 text-white shadow' : 'text-slate-400 hover:text-white'}`}
+                            className={`flex-1 py-2 rounded transition ${currentSearchTab.searchMode === 'newest' ? 'bg-amber-600 text-white shadow' : 'text-inksoft hover:text-white'}`}
                         >
                             ⚡ Fresh
                         </button>
@@ -1771,7 +1771,7 @@ const calculateMarketStatus = (prices: number[]) => {
                 
                     {/* PINNED SEARCHES */}
                     {pinnedSearches.length > 0 && (
-                        <div className="bg-slate-800/50 p-3 rounded-lg border border-slate-600/50">
+                        <div className="bg-panel/50 p-3 rounded-lg border border-line2/50">
                             <div className="text-xs font-bold text-yellow-400 uppercase mb-2 flex items-center gap-2">
                                 <Star size={12} fill="currentColor" />
                                 <span>Pinned Searches</span>
@@ -1781,15 +1781,15 @@ const calculateMarketStatus = (prices: number[]) => {
                                 <button
                                 key={pinned.id}
                                 onClick={() => handleLoadPinnedSearch(pinned)}
-                                className="w-full text-left p-2 bg-slate-700 hover:bg-slate-600 rounded border border-slate-600 transition group"
+                                className="w-full text-left p-2 bg-line hover:bg-line2 rounded border border-line2 transition group"
                                 >
                                 <div className="text-sm font-semibold text-white truncate">
                                     {pinned.name}
                                 </div>
-                                <div className="text-xs text-slate-400 mt-1 truncate">
+                                <div className="text-xs text-inksoft mt-1 truncate">
                                     {pinned.keyword || 'No keyword'}
                                 </div>
-                                <div className="flex gap-2 mt-1 text-[10px] text-slate-500">
+                                <div className="flex gap-2 mt-1 text-[10px] text-inkfaint">
                                     {pinned.minPrice && <span>Min: {pinned.minPrice}€</span>}
                                     {pinned.maxPrice && <span>Max: {pinned.maxPrice}€</span>}
                                 </div>
@@ -1803,7 +1803,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     <div>
                         <label className="text-xs font-bold text-green-400 uppercase">Must Include</label>
                         <input 
-                            className="w-full bg-slate-700 p-3 rounded-lg border border-slate-600 mt-1" 
+                            className="w-full bg-line p-3 rounded-lg border border-line2 mt-1" 
                             value={currentSearchTab.mustInclude} 
                             onChange={(e) => {
                                 const newValue = e.target.value;
@@ -1819,7 +1819,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     <div className="grid grid-cols-2 gap-3">
                         <input 
                             placeholder="Min €" 
-                            className="w-full bg-slate-700 p-3 rounded-lg" 
+                            className="w-full bg-line p-3 rounded-lg" 
                             value={currentSearchTab.minPrice} 
                             onChange={(e) => {
                                 const newValue = e.target.value;
@@ -1831,7 +1831,7 @@ const calculateMarketStatus = (prices: number[]) => {
                         />
                         <input 
                             placeholder="Max €" 
-                            className="w-full bg-slate-700 p-3 rounded-lg" 
+                            className="w-full bg-line p-3 rounded-lg" 
                             value={currentSearchTab.maxPrice} 
                             onChange={(e) => {
                                 const newValue = e.target.value;
@@ -1845,7 +1845,7 @@ const calculateMarketStatus = (prices: number[]) => {
 
                     {/* Pages/Depth */}
                     <div className="pt-2">
-                        <div className="flex justify-between text-xs text-slate-400 mb-2">
+                        <div className="flex justify-between text-xs text-inksoft mb-2">
                             <span>Pages</span>
                             <span>{currentSearchTab.depth}</span>
                         </div>
@@ -1861,12 +1861,12 @@ const calculateMarketStatus = (prices: number[]) => {
                                 t.id === activeTabId ? {...t, depth: newValue} : t
                                 ));
                             }} 
-                            className="w-full h-2 bg-slate-600 rounded-lg appearance-none cursor-pointer accent-blue-500" 
+                            className="w-full h-2 bg-line2 rounded-lg appearance-none cursor-pointer accent-accent" 
                         />
                     </div>
                     
                     {/* Deep Scan */}
-                    <div className="bg-slate-700/30 p-3 rounded-lg border border-slate-600/50">
+                    <div className="bg-line/30 p-3 rounded-lg border border-line2/50">
                         <div className="flex items-center space-x-3">
                             <input 
                                 type="checkbox" 
@@ -1880,15 +1880,15 @@ const calculateMarketStatus = (prices: number[]) => {
                                 }} 
                                 className="w-5 h-5 accent-purple-500" 
                             />
-                            <label className="text-sm font-bold text-slate-200">Deep Scan</label>
+                            <label className="text-sm font-bold text-ink">Deep Scan</label>
                         </div>
                     </div>
 
                     {/* Insomnia Mode */}
-                    <div className={`p-3 rounded-lg border flex items-center justify-between transition ${insomnia ? 'bg-orange-900/20 border-orange-500' : 'bg-slate-700/30 border-slate-600/50'}`}>
+                    <div className={`p-3 rounded-lg border flex items-center justify-between transition ${insomnia ? 'bg-orange-900/20 border-orange-500' : 'bg-line/30 border-line2/50'}`}>
                         <div className="flex items-center gap-2">
                             <span className="text-lg">☕</span>
-                            <label className={`text-sm font-bold ${insomnia ? 'text-orange-400' : 'text-slate-400'}`}>Insomnia Mode</label>
+                            <label className={`text-sm font-bold ${insomnia ? 'text-orange-400' : 'text-inksoft'}`}>Insomnia Mode</label>
                         </div>
                         <input type="checkbox" checked={insomnia} onChange={(e) => setInsomnia(e.target.checked)} className="w-5 h-5 accent-orange-500" />
                     </div>
@@ -1899,10 +1899,10 @@ const calculateMarketStatus = (prices: number[]) => {
                 <div className={`mt-6 p-4 rounded-xl border transition-colors ${
                     searchTabs.some(t => t.monitoring) 
                         ? 'bg-green-900/20 border-green-500/50' 
-                        : 'bg-slate-700/30 border-slate-600'
+                        : 'bg-line/30 border-line2'
                 }`}>
                     <div className="flex justify-between items-center mb-2">
-                        <span className="text-xs font-bold uppercase text-slate-400">Auto-Sniper</span>
+                        <span className="text-xs font-bold uppercase text-inksoft">Auto-Sniper</span>
                         {searchTabs.some(t => t.monitoring) && <span className="animate-pulse w-2 h-2 rounded-full bg-green-500"></span>}
                     </div>
                     <button 
@@ -1915,7 +1915,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     >
                         {currentSearchTab.monitoring ? "STOP MONITORING THIS TAB" : "START MONITORING THIS TAB"}
                     </button>
-                    <div className="flex justify-between text-[10px] text-slate-500 mt-2 px-1">
+                    <div className="flex justify-between text-[10px] text-inkfaint mt-2 px-1">
                         <span>Active: {searchTabs.filter(t => t.monitoring).length} tabs | Queue: {scanQueue.length}</span>
                         <span>Last: {formatLastScan(currentSearchTab.lastScan)}</span>
                     </div>
@@ -1923,22 +1923,22 @@ const calculateMarketStatus = (prices: number[]) => {
             </div>
         ) : (
             // 🅱️ EMPIRE MODE — sidebar placeholder (full screen overlay handles it)
-            <div className="flex-1 flex items-center justify-center text-slate-600 text-sm">
+            <div className="flex-1 flex items-center justify-center text-line2 text-sm">
               Loading Empire...
             </div>
         )}
 
         {/* 4. FOOTER (ONLY IN HUNTER MODE) */}
         {activeSection === 'hunter' && (
-            <div className="p-6 border-t border-slate-700 bg-slate-800">
+            <div className="p-6 border-t border-line bg-panel">
                 <div className="flex gap-2">
                     <button 
                         onClick={runScan}
                         disabled={loading || queueProcessing}
                         className={`flex-1 font-bold p-4 rounded-lg transition shadow-lg ${
-                            loading ? "bg-slate-600" : 
+                            loading ? "bg-line2" : 
                             runwayStatus === 'cooldown' ? "bg-yellow-600 hover:bg-yellow-500 text-white" :
-                            "bg-gradient-to-r from-blue-600 to-purple-600 text-white hover:opacity-90"
+                            "bg-gradient-to-r from-accent to-accent-dark text-white hover:opacity-90"
                         }`}
                     >
                         {loading ? "HUNTING..." : 
@@ -1976,33 +1976,33 @@ const calculateMarketStatus = (prices: number[]) => {
                 </div>
                 
                 <div className="mt-4">
-                    <div className="flex justify-between text-xs text-slate-400 mb-1">
+                    <div className="flex justify-between text-xs text-inksoft mb-1">
                         <span>{progressMsg}</span>
                         <div className="flex space-x-2">
-                            {loading && <span className="text-blue-400 font-mono">{elapsedTime}</span>}
-                            {loading && <span className="text-slate-500">/</span>}
-                            {loading && <span className="text-slate-500 font-mono">{remainingTime}</span>}
+                            {loading && <span className="text-accent-light font-mono">{elapsedTime}</span>}
+                            {loading && <span className="text-inkfaint">/</span>}
+                            {loading && <span className="text-inkfaint font-mono">{remainingTime}</span>}
                             <span className="font-bold text-white ml-2">{Math.round(progressPct)}%</span>
                         </div>
                     </div>
-                    <div className="w-full bg-slate-700 rounded-full h-2 overflow-hidden">
-                        <div className="bg-blue-500 h-2 transition-all duration-300 ease-out" style={{ width: `${progressPct}%` }}></div>
+                    <div className="w-full bg-line rounded-full h-2 overflow-hidden">
+                        <div className="bg-accent h-2 transition-all duration-300 ease-out" style={{ width: `${progressPct}%` }}></div>
                     </div>
                 </div>
             </div>
         )}
 
         {/* 5. ACCOUNT (mobile-only; desktop keeps these in the ATC tower) */}
-        <div className="lg:hidden px-4 py-3 border-t border-slate-700 flex items-center justify-between">
+        <div className="lg:hidden px-4 py-3 border-t border-line flex items-center justify-between">
             <button
                 onClick={() => { setShowSettings(true); setMobileSidebarOpen(false); }}
-                className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition"
+                className="flex items-center gap-2 text-sm text-inksoft hover:text-white transition"
             >
                 <Settings size={16} /> Settings
             </button>
             <button
                 onClick={() => supabase.auth.signOut()}
-                className="text-xs font-bold text-slate-500 hover:text-red-400 transition"
+                className="text-xs font-bold text-inkfaint hover:text-red-400 transition"
             >
                 SIGN OUT
             </button>
@@ -2010,25 +2010,25 @@ const calculateMarketStatus = (prices: number[]) => {
       </div>
 
       {/* --- MAIN CONTENT --- */}
-      <div className="flex-1 flex flex-col h-screen overflow-hidden bg-slate-900 relative min-w-0">
+      <div className="flex-1 flex flex-col h-screen overflow-hidden bg-void relative min-w-0">
 
         {/* Mobile top bar (hamburger to open the sidebar drawer) */}
-        <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-slate-700 bg-slate-800">
+        <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-line bg-panel">
             <button
                 onClick={() => setMobileSidebarOpen(true)}
-                className="text-slate-300 hover:text-white p-1 -ml-1"
+                className="text-ink2 hover:text-white p-1 -ml-1"
                 title="Open menu"
             >
                 <Menu size={24} />
             </button>
-            <h1 className="text-lg font-bold text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-500">Hunter X</h1>
+            <h1 className="text-lg font-display font-bold text-transparent bg-clip-text bg-gradient-to-r from-accent-light to-accent-dark">Hunter X</h1>
         </div>
 
         {isMobile ? (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
 
             {/* SEARCH BOX */}
-            <div className="bg-slate-800 rounded-xl border border-slate-700 p-4 space-y-3">
+            <div className="bg-panel rounded-xl border border-line p-4 space-y-3">
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -2037,7 +2037,7 @@ const calculateMarketStatus = (prices: number[]) => {
                   value={mobileKeyword}
                   onChange={(e) => setMobileKeyword(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleMobileQuickSearch(); }}
-                  className="flex-1 bg-slate-900 border border-slate-600 rounded-lg px-4 py-3 text-base text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                  className="flex-1 bg-void border border-line2 rounded-lg px-4 py-3 text-base text-white placeholder-inkfaint focus:outline-none focus:border-accent"
                   autoFocus
                 />
                 <button
@@ -2045,8 +2045,8 @@ const calculateMarketStatus = (prices: number[]) => {
                   disabled={mobileSearching || !mobileKeyword.trim()}
                   className={`px-5 rounded-lg font-bold transition ${
                     mobileSearching || !mobileKeyword.trim()
-                      ? 'bg-slate-700 text-slate-500'
-                      : 'bg-gradient-to-r from-blue-600 to-purple-600 text-white'
+                      ? 'bg-line text-inkfaint'
+                      : 'bg-gradient-to-r from-accent to-accent-dark text-white'
                   }`}
                 >
                   {mobileSearching ? '…' : '🔍'}
@@ -2061,7 +2061,7 @@ const calculateMarketStatus = (prices: number[]) => {
                   value={mobileMinPrice}
                   onChange={(e) => setMobileMinPrice(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleMobileQuickSearch(); }}
-                  className="w-1/2 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                  className="w-1/2 bg-void border border-line2 rounded-lg px-3 py-2 text-sm text-white placeholder-inkfaint focus:outline-none focus:border-accent"
                 />
                 <input
                   type="number"
@@ -2070,22 +2070,22 @@ const calculateMarketStatus = (prices: number[]) => {
                   value={mobileMaxPrice}
                   onChange={(e) => setMobileMaxPrice(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') handleMobileQuickSearch(); }}
-                  className="w-1/2 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                  className="w-1/2 bg-void border border-line2 rounded-lg px-3 py-2 text-sm text-white placeholder-inkfaint focus:outline-none focus:border-accent"
                 />
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-slate-400">
-                <input type="checkbox" checked={mobileDeepScan} onChange={(e) => setMobileDeepScan(e.target.checked)} className="accent-blue-500" />
+              <label className="flex items-center gap-2 text-xs text-inksoft">
+                <input type="checkbox" checked={mobileDeepScan} onChange={(e) => setMobileDeepScan(e.target.checked)} className="accent-accent" />
                 <span>Deep scan (seller rating, views &amp; likes — a bit slower)</span>
               </label>
 
-              <div className="flex items-center justify-between text-xs text-slate-400">
+              <div className="flex items-center justify-between text-xs text-inksoft">
                 <span>Results: ~{mobilePages * 40} items</span>
-                <div className="flex items-center gap-1 bg-slate-900 border border-slate-600 rounded-lg">
+                <div className="flex items-center gap-1 bg-void border border-line2 rounded-lg">
                   <button
                     onClick={() => setMobilePages(p => Math.max(1, p - 1))}
                     disabled={mobilePages <= 1}
-                    className="w-8 h-8 flex items-center justify-center text-slate-300 disabled:text-slate-600"
+                    className="w-8 h-8 flex items-center justify-center text-ink2 disabled:text-line2"
                   >
                     −
                   </button>
@@ -2093,7 +2093,7 @@ const calculateMarketStatus = (prices: number[]) => {
                   <button
                     onClick={() => setMobilePages(p => Math.min(5, p + 1))}
                     disabled={mobilePages >= 5}
-                    className="w-8 h-8 flex items-center justify-center text-slate-300 disabled:text-slate-600"
+                    className="w-8 h-8 flex items-center justify-center text-ink2 disabled:text-line2"
                   >
                     +
                   </button>
@@ -2107,7 +2107,7 @@ const calculateMarketStatus = (prices: number[]) => {
                       key={kw}
                       onClick={() => handleMobileQuickSearch(kw)}
                       className={`flex-shrink-0 whitespace-nowrap text-xs px-3 py-1.5 rounded-full border transition ${
-                        kw === mobileKeyword ? 'bg-blue-600 border-blue-500 text-white' : 'bg-slate-900 border-slate-700 text-slate-400'
+                        kw === mobileKeyword ? 'bg-accent border-accent text-white' : 'bg-void border-line text-inksoft'
                       }`}
                     >
                       {kw}
@@ -2119,13 +2119,13 @@ const calculateMarketStatus = (prices: number[]) => {
 
             {/* PROGRESS */}
             {mobileSearching && (
-              <div className="bg-slate-800 rounded-xl border border-slate-700 p-4">
-                <div className="flex justify-between text-xs text-slate-400 mb-2">
+              <div className="bg-panel rounded-xl border border-line p-4">
+                <div className="flex justify-between text-xs text-inksoft mb-2">
                   <span>{progressMsg}</span>
                   <span className="font-bold text-white">{Math.round(progressPct)}%</span>
                 </div>
-                <div className="w-full bg-slate-700 rounded-full h-2 overflow-hidden">
-                  <div className="bg-blue-500 h-2 transition-all duration-300 ease-out" style={{ width: `${progressPct}%` }}></div>
+                <div className="w-full bg-line rounded-full h-2 overflow-hidden">
+                  <div className="bg-accent h-2 transition-all duration-300 ease-out" style={{ width: `${progressPct}%` }}></div>
                 </div>
               </div>
             )}
@@ -2137,39 +2137,39 @@ const calculateMarketStatus = (prices: number[]) => {
 
             {/* EMPTY STATE */}
             {!mobileSearching && !mobileError && mobileResults.length === 0 && (
-              <div className="text-center text-slate-600 text-sm py-16">
+              <div className="text-center text-line2 text-sm py-16">
                 Search an item to get quick intel — price, score, and market info.
               </div>
             )}
 
             {/* INTEL SUMMARY */}
             {!mobileSearching && mobileIntel && (
-              <div className="bg-slate-800 rounded-xl border border-slate-700 p-4 space-y-3">
+              <div className="bg-panel rounded-xl border border-line p-4 space-y-3">
                 <div className="flex items-center gap-2">
                   <div className="w-2.5 h-2.5 rounded-full animate-pulse flex-shrink-0" style={{ backgroundColor: mobileIntel.marketStatus.color }}></div>
                   <span className="text-sm font-bold" style={{ color: mobileIntel.marketStatus.color }}>{mobileIntel.marketStatus.status} Market</span>
-                  <span className="text-[10px] text-slate-500 ml-auto">CV {(mobileIntel.marketStatus.cv * 100).toFixed(0)}%</span>
+                  <span className="text-[10px] text-inkfaint ml-auto">CV {(mobileIntel.marketStatus.cv * 100).toFixed(0)}%</span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Median</div>
+                    <div className="text-[10px] text-inkfaint uppercase font-bold">Median</div>
                     <div className="text-lg font-bold text-white">{mobileIntel.median.toFixed(0)} €</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Average</div>
+                    <div className="text-[10px] text-inkfaint uppercase font-bold">Average</div>
                     <div className="text-lg font-bold text-white">{mobileIntel.average.toFixed(0)} €</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Best Deal</div>
+                    <div className="text-[10px] text-inkfaint uppercase font-bold">Best Deal</div>
                     <div className="text-lg font-bold text-green-400">{mobileIntel.best.toFixed(0)} €</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Closed Deals</div>
+                    <div className="text-[10px] text-inkfaint uppercase font-bold">Closed Deals</div>
                     <div className="text-lg font-bold text-purple-400">{mobileIntel.reservedItems.length}</div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Closed Avg</div>
+                    <div className="text-[10px] text-inkfaint uppercase font-bold">Closed Avg</div>
                     <div className="text-lg font-bold text-purple-400">{mobileIntel.reservedItems.length > 0 ? `${mobileIntel.reservedAvg.toFixed(0)} €` : '—'}</div>
                   </div>
                 </div>
@@ -2186,23 +2186,23 @@ const calculateMarketStatus = (prices: number[]) => {
                 )}
 
                 {mobileIntel.variants.length > 1 && (
-                  <div className="pt-2 border-t border-slate-700 space-y-1.5">
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Variants</div>
+                  <div className="pt-2 border-t border-line space-y-1.5">
+                    <div className="text-[10px] text-inkfaint uppercase font-bold">Variants</div>
                     {mobileIntel.variants.slice(0, 4).map((v, idx) => (
-                      <div key={idx} className="flex justify-between text-xs text-slate-300">
+                      <div key={idx} className="flex justify-between text-xs text-ink2">
                         <span className="truncate mr-2">{v.model}{v.storage && v.storage !== 'Unknown' ? ` ${v.storage}` : ''}</span>
-                        <span className="text-slate-400 flex-shrink-0">{v.items.length}x · avg {v.avgPrice.toFixed(0)}€</span>
+                        <span className="text-inksoft flex-shrink-0">{v.items.length}x · avg {v.avgPrice.toFixed(0)}€</span>
                       </div>
                     ))}
                   </div>
                 )}
 
                 {mobileIntel.reservedItems.length > 0 && (
-                  <div className="pt-2 border-t border-slate-700 space-y-1.5">
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Recently Closed (Reserved)</div>
+                  <div className="pt-2 border-t border-line space-y-1.5">
+                    <div className="text-[10px] text-inkfaint uppercase font-bold">Recently Closed (Reserved)</div>
                     {mobileIntel.reservedItems.slice(0, 5).map((item, idx) => (
                       <a key={idx} href={item.url} target="_blank" className="flex justify-between text-xs">
-                        <span className="text-slate-300 truncate mr-2">{item.title}</span>
+                        <span className="text-ink2 truncate mr-2">{item.title}</span>
                         <span className="text-purple-400 font-bold flex-shrink-0">{item.price}</span>
                       </a>
                     ))}
@@ -2217,7 +2217,7 @@ const calculateMarketStatus = (prices: number[]) => {
                 <select
                   value={mobileSortKey}
                   onChange={(e) => setMobileSortKey(e.target.value as any)}
-                  className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none"
+                  className="flex-1 bg-panel border border-line rounded-lg px-3 py-2 text-sm text-ink focus:outline-none"
                 >
                   <option value="score">Sort: Score</option>
                   <option value="price_asc">Sort: Price ↑</option>
@@ -2225,7 +2225,7 @@ const calculateMarketStatus = (prices: number[]) => {
                   <option value="newest">Sort: Newest</option>
                   <option value="views">Sort: Views</option>
                 </select>
-                <label className="flex items-center gap-1.5 text-xs text-slate-400 bg-slate-800 border border-slate-700 rounded-lg px-3 whitespace-nowrap">
+                <label className="flex items-center gap-1.5 text-xs text-inksoft bg-panel border border-line rounded-lg px-3 whitespace-nowrap">
                   <input type="checkbox" checked={mobileReservedOnly} onChange={(e) => setMobileReservedOnly(e.target.checked)} className="accent-purple-500" />
                   Reserved only
                 </label>
@@ -2235,14 +2235,14 @@ const calculateMarketStatus = (prices: number[]) => {
             {/* RESULTS */}
             {!mobileSearching && mobileResults.length > 0 && (
               <div className="space-y-3">
-                <div className="text-xs text-slate-500 uppercase font-bold tracking-wider px-1">{mobileDisplayedResults.length} results</div>
+                <div className="text-xs text-inkfaint uppercase font-bold tracking-wider px-1">{mobileDisplayedResults.length} results</div>
                 {mobileDisplayedResults.map((item, idx) => (
                   <a
                     key={idx}
                     href={item.url}
                     target="_blank"
                     onClick={() => markAsVisited(item.url)}
-                    className={`flex gap-3 bg-slate-800 rounded-xl border p-3 relative ${item.is_reserved ? 'border-purple-500' : 'border-slate-700'}`}
+                    className={`flex gap-3 bg-panel rounded-xl border p-3 relative ${item.is_reserved ? 'border-purple-500' : 'border-line'}`}
                   >
                     <div className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shadow-lg z-10 ${
                       item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
@@ -2251,16 +2251,16 @@ const calculateMarketStatus = (prices: number[]) => {
                     }`}>
                       {item.hunterScore}
                     </div>
-                    <div className="w-20 h-20 bg-slate-900 rounded-lg overflow-hidden flex-shrink-0">
-                      {item.image ? <img src={item.image} className="w-full h-full object-cover" /> : <div className="flex h-full items-center justify-center text-[10px] text-slate-600">NO IMAGE</div>}
+                    <div className="w-20 h-20 bg-void rounded-lg overflow-hidden flex-shrink-0">
+                      {item.image ? <img src={item.image} className="w-full h-full object-cover" /> : <div className="flex h-full items-center justify-center text-[10px] text-line2">NO IMAGE</div>}
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold text-slate-200 leading-tight line-clamp-2">{item.title}</div>
+                      <div className="text-sm font-semibold text-ink leading-tight line-clamp-2">{item.title}</div>
                       <div className="flex items-center justify-between mt-1.5">
                         <span className="text-lg font-bold text-green-400">{item.price}</span>
                         {item.is_reserved && <span className="text-[9px] bg-purple-600 px-1.5 py-0.5 rounded text-white font-bold">RESERVED</span>}
                       </div>
-                      <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono mt-1">
+                      <div className="flex items-center gap-3 text-[11px] text-inkfaint font-mono mt-1">
                         <span>👁️ {item.views}</span>
                         <span>❤️ {item.likes}</span>
                         {mobileDeepScan && item.sellerName !== 'Unknown' && (
@@ -2270,14 +2270,14 @@ const calculateMarketStatus = (prices: number[]) => {
                     </div>
                     <button
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); shareItem(item); }}
-                      className="absolute top-2 right-11 w-7 h-7 rounded-full flex items-center justify-center shadow-lg bg-slate-900/80 text-slate-400"
+                      className="absolute top-2 right-11 w-7 h-7 rounded-full flex items-center justify-center shadow-lg bg-void/80 text-inksoft"
                       title="Share"
                     >
                       📤
                     </button>
                     <button
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleWatchlist(item); }}
-                      className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w => w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-slate-900/80 text-slate-400'}`}
+                      className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w => w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-void/80 text-inksoft'}`}
                     >
                       📌
                     </button>
@@ -2288,13 +2288,14 @@ const calculateMarketStatus = (prices: number[]) => {
           </div>
         ) : (
           <>
-         {/* CONTROL TOWER */}
-<div className={`px-4 py-3 border-b transition ${
+         {/* CONTROL TOWER + TAB BAR — merged into one chrome block (no seam between them) */}
+<div className="bg-void border-b border-line">
+<div className={`px-4 pt-3 pb-2 transition ${
   runwayStatus === 'active'
-    ? 'bg-red-950/20 border-red-900/40'
+    ? 'bg-red-950/20'
     : runwayStatus === 'cooldown'
-    ? 'bg-amber-950/20 border-amber-900/40'
-    : 'bg-slate-900 border-slate-700'
+    ? 'bg-amber-950/20'
+    : ''
 }`}>
   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
     {/* Left: Runway Status */}
@@ -2312,7 +2313,7 @@ const calculateMarketStatus = (prices: number[]) => {
           }`}>
             {runwayStatus === 'active' ? 'ACTIVE' : runwayStatus === 'cooldown' ? 'COOLDOWN' : 'CLEAR'}
           </div>
-          <div className="text-xs text-slate-400">
+          <div className="text-xs text-inksoft">
             {runwayStatus === 'active' && currentlyScanning && (
               <>Currently: {searchTabs.find(t => t.id === currentlyScanning)?.name || 'Scanning...'}</>
             )}
@@ -2349,8 +2350,8 @@ const calculateMarketStatus = (prices: number[]) => {
                  const tab = searchTabs.find(t => t.id === id);
                  const isNext = idx === 0;
                  return (
-                   <div key={id} className={`flex items-center px-2 py-0.5 rounded text-[10px] border transition ${isNext ? 'bg-blue-900/40 border-blue-500/50 text-blue-200' : 'bg-slate-800 border-slate-600 text-slate-400'}`}>
-                      {isNext && <span className="mr-1 text-blue-400 font-bold">▶</span>}
+                   <div key={id} className={`flex items-center px-2 py-0.5 rounded text-[10px] border transition ${isNext ? 'bg-accent-dark/40 border-accent/50 text-accent-light' : 'bg-panel border-line2 text-inksoft'}`}>
+                      {isNext && <span className="mr-1 text-accent-light font-bold">▶</span>}
                       <span className="max-w-[80px] truncate">{tab?.name || 'Unknown'}</span>
                       <button 
                         onClick={(e) => { 
@@ -2371,7 +2372,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                 setQueueProcessing(false);
                             }
                         }}
-                        className="ml-1.5 hover:text-red-400 text-slate-500 font-bold cursor-pointer"
+                        className="ml-1.5 hover:text-red-400 text-inkfaint font-bold cursor-pointer"
                         title="Stop Monitoring & Remove"
                       >
                         ×
@@ -2382,7 +2383,7 @@ const calculateMarketStatus = (prices: number[]) => {
 
           {/* Overflow indicator if more than 3 */}
           {scanQueue.length > 3 && (
-             <div className="px-2 py-0.5 bg-slate-800 rounded border border-slate-700 text-[10px] text-slate-400">
+             <div className="px-2 py-0.5 bg-panel rounded border border-line text-[10px] text-inksoft">
                +{scanQueue.length - 3} more
              </div>
           )}
@@ -2397,23 +2398,23 @@ const calculateMarketStatus = (prices: number[]) => {
           </button>
           
           {/* Vertical Divider */}
-          <div className="w-px h-4 bg-slate-700 mx-2"></div>
+          <div className="w-px h-4 bg-line mx-2"></div>
         </div>
       )}
       
       {/* The Tower Label */}
-      <div className="text-xs text-slate-500 flex items-center gap-1.5">
+      <div className="text-xs text-inkfaint flex items-center gap-1.5">
         <Radar size={13} />
         <span>Control Tower</span>
       </div>
 
       {/* Vertical Divider */}
-      <div className="h-4 w-px bg-slate-700 mx-1"></div>
+      <div className="h-4 w-px bg-line mx-1"></div>
 
       {/* SETTINGS */}
       <button
         onClick={() => setShowSettings(true)}
-        className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-700 rounded transition"
+        className="p-1.5 text-inksoft hover:text-white hover:bg-line rounded transition"
         title="Open Global Settings"
       >
         <Settings size={16} />
@@ -2422,7 +2423,7 @@ const calculateMarketStatus = (prices: number[]) => {
       {/* Sign out */}
       <button
         onClick={() => supabase.auth.signOut()}
-        className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-slate-700 rounded transition"
+        className="p-1.5 text-inkfaint hover:text-red-400 hover:bg-line rounded transition"
         title="Sign out"
       >
         <LogOut size={15} />
@@ -2433,7 +2434,7 @@ const calculateMarketStatus = (prices: number[]) => {
 </div>                
 
         {/* TAB BAR */}
-<div className="flex items-center gap-2 bg-slate-900 border-b border-slate-700 px-4 py-2 overflow-x-auto">
+<div className="flex items-center gap-2 bg-void px-4 pb-2 overflow-x-auto">
   {searchTabs.map((tab, index) => (
   <div 
     key={tab.id}
@@ -2455,8 +2456,8 @@ const calculateMarketStatus = (prices: number[]) => {
     // ✅ Styles are properly inside the tag now
     className={`relative flex items-center gap-2 px-4 py-2 rounded-lg cursor-pointer transition whitespace-nowrap select-none ${
       activeTabId === tab.id
-        ? 'bg-blue-600 text-white shadow-lg' 
-        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+        ? 'bg-accent text-white shadow-lg' 
+        : 'bg-panel text-ink2 hover:bg-line'
     }`}
     onClick={() => {
       setActiveTabId(tab.id);
@@ -2482,7 +2483,7 @@ const calculateMarketStatus = (prices: number[]) => {
           }}
           onClick={(e) => e.stopPropagation()}
           autoFocus
-          className="bg-slate-700 px-2 py-1 rounded text-sm w-32 outline-none border border-blue-400"
+          className="bg-line px-2 py-1 rounded text-sm w-32 outline-none border border-accent-light"
         />
       ) : (
         /* 2. NORMAL MODE */
@@ -2502,14 +2503,14 @@ const calculateMarketStatus = (prices: number[]) => {
           {/* Unread Dot */}
           {tab.unread && (
             <span className="absolute -top-1 -right-1 flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-blue-500"></span>
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-light opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-accent"></span>
             </span>
           )}
           
           {/* Last Scan Time */}
           {tab.lastScan > 0 && (
-            <span className="text-[9px] text-slate-500 ml-2">
+            <span className="text-[9px] text-inkfaint ml-2">
               {formatLastScan(tab.lastScan)}
             </span>
           )}
@@ -2527,7 +2528,7 @@ const calculateMarketStatus = (prices: number[]) => {
 
       {/* Item Count */}
       {tab.items.length > 0 && (
-        <span className="text-xs bg-slate-900/50 px-2 py-0.5 rounded ml-1">
+        <span className="text-xs bg-void/50 px-2 py-0.5 rounded ml-1">
           {tab.items.length}
         </span>
       )}
@@ -2539,7 +2540,7 @@ const calculateMarketStatus = (prices: number[]) => {
             handleToggleMonitoring(tab.id);
         }}
         className={`ml-2 transition text-sm ${
-            tab.monitoring ? 'text-green-400' : 'text-slate-500 hover:text-green-400'
+            tab.monitoring ? 'text-green-400' : 'text-inkfaint hover:text-green-400'
         }`}
         title={tab.monitoring ? 'Stop monitoring' : 'Start monitoring'}
       >
@@ -2552,7 +2553,7 @@ const calculateMarketStatus = (prices: number[]) => {
             handlePinSearch(tab);
         }}
         className={`ml-2 transition ${
-            pinnedSearches.find(p => p.id === tab.id) ? 'text-yellow-400' : 'text-slate-500 hover:text-yellow-400'
+            pinnedSearches.find(p => p.id === tab.id) ? 'text-yellow-400' : 'text-inkfaint hover:text-yellow-400'
         }`}
         title={pinnedSearches.find(p => p.id === tab.id) ? 'Unpin' : 'Pin search'}
       >
@@ -2576,30 +2577,32 @@ const calculateMarketStatus = (prices: number[]) => {
 
   <button
     onClick={handleAddTab}
-    className="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-slate-300 transition flex items-center gap-2 whitespace-nowrap"
+    className="px-4 py-2 bg-line hover:bg-line2 rounded-lg text-ink2 transition flex items-center gap-2 whitespace-nowrap"
   >
     <Plus size={16} />
     <span>New Search</span>
   </button>
 </div>
+</div>
 
-        {/* Header */}
-        <div className="bg-slate-800 border-b border-slate-700 p-4 sm:p-6 flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center shadow-md z-10">
+        {/* RESULTS HEADER + COMMAND BAR — merged into one chrome block */}
+        <div className="bg-panel border-b border-line shadow-md z-10">
+        <div className="p-4 sm:px-6 sm:pt-4 sm:pb-3 flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center">
           <div className="flex items-center gap-4">
             <div className="flex items-center gap-4">
-            <h2 className="text-2xl font-bold text-white tracking-tight">Results</h2>
+            <h2 className="text-xl font-display font-bold text-white tracking-tight">Results</h2>
             
             {/* The Items Counter Badge */}
-            <div className="flex items-center justify-center bg-slate-700 px-3 py-1 rounded-full border border-slate-600">
-                <span className="text-slate-200 font-mono text-xs font-bold">{filteredItems.length}</span>
-                <span className="text-slate-400 font-mono text-[10px] ml-1 uppercase">Items</span>
+            <div className="flex items-center justify-center bg-line px-3 py-1 rounded-full border border-line2">
+                <span className="text-ink font-mono text-xs font-bold">{filteredItems.length}</span>
+                <span className="text-inksoft font-mono text-[10px] ml-1 uppercase">Items</span>
             </div>
 
             {/* 🔥 PASTE THE NEW CLEAR BUTTON HERE 🔥 */}
             {filteredItems.length > 0 && (
               <button 
                 onClick={handleClearResults}
-                className="ml-2 text-[10px] bg-slate-800 hover:bg-red-900/30 text-slate-500 hover:text-red-400 px-3 py-1.5 rounded border border-slate-700 hover:border-red-800 transition uppercase font-bold tracking-wider"
+                className="ml-2 text-[10px] bg-panel hover:bg-red-900/30 text-inkfaint hover:text-red-400 px-3 py-1.5 rounded border border-line hover:border-red-800 transition uppercase font-bold tracking-wider"
                 title="Wipe screen blank"
               >
                 🗑️ Clear
@@ -2607,46 +2610,46 @@ const calculateMarketStatus = (prices: number[]) => {
             )}
           </div>
           </div>
-          <div className="flex bg-slate-900 p-1 rounded-lg border border-slate-700 overflow-x-auto max-w-full">
-            <button onClick={() => handleViewChange('grid')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'grid' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>Grid</button>
-            <button onClick={() => handleViewChange('table')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'table' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'}`}>Table</button>
+          <div className="flex bg-void p-1 rounded-lg border border-line overflow-x-auto max-w-full">
+            <button onClick={() => handleViewChange('grid')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'grid' ? 'bg-line text-white' : 'text-inksoft hover:text-white'}`}>Grid</button>
+            <button onClick={() => handleViewChange('table')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'table' ? 'bg-line text-white' : 'text-inksoft hover:text-white'}`}>Table</button>
             <button onClick={() => handleViewChange('fresh')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1 ${activeTab === 'fresh' ? 'bg-amber-600 text-white' : 'text-amber-500 hover:text-white'}`}>Fresh ⚡</button>
-            <button onClick={() => handleViewChange('kanban')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'text-slate-400 hover:text-white'}`}>📌 Board</button>
-            <button onClick={() => handleViewChange('history')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'history' ? 'bg-teal-600 text-white' : 'text-slate-400 hover:text-white'}`}>📜 History</button>
-            <button onClick={() => handleViewChange('intel')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'intel' ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white'}`}>Intel</button>
-            <button onClick={() => handleViewChange('visuals')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'visuals' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white'}`}>Visuals</button>
+            <button onClick={() => handleViewChange('kanban')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'text-inksoft hover:text-white'}`}>📌 Board</button>
+            <button onClick={() => handleViewChange('history')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'history' ? 'bg-teal-600 text-white' : 'text-inksoft hover:text-white'}`}>📜 History</button>
+            <button onClick={() => handleViewChange('intel')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'intel' ? 'bg-purple-600 text-white' : 'text-inksoft hover:text-white'}`}>Intel</button>
+            <button onClick={() => handleViewChange('visuals')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'visuals' ? 'bg-accent text-white' : 'text-inksoft hover:text-white'}`}>Visuals</button>
           </div>
         </div>
 
         {/* --- COMMAND BAR --- */}
         {(activeTab === 'grid' || activeTab === 'table' || activeTab === 'fresh') && (
-            <div className="bg-slate-800/80 backdrop-blur-md border-b border-slate-700 px-4 sm:px-6 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between shadow-sm sticky top-0 z-20">
+            <div className="bg-panel/95 backdrop-blur-md px-4 sm:px-6 pb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sticky top-0 z-20">
 
-                <div className="flex items-center space-x-3 bg-slate-900/50 p-1 rounded-lg border border-slate-700/50 w-full sm:w-auto">
+                <div className="flex items-center space-x-3 bg-void/50 p-1 rounded-lg border border-line/50 w-full sm:w-auto">
                     <div className="flex items-center px-3 flex-1 sm:flex-initial">
-                        <span className="text-slate-500 mr-2">🔍</span>
+                        <span className="text-inkfaint mr-2">🔍</span>
                         <input
                             placeholder="Filter results..."
-                            className="bg-transparent border-none text-sm text-white w-full sm:w-48 focus:outline-none placeholder-slate-500"
+                            className="bg-transparent border-none text-sm text-white w-full sm:w-48 focus:outline-none placeholder-inkfaint"
                             value={localFilterText}
                             onChange={(e) => setLocalFilterText(e.target.value)}
                         />
                     </div>
-                    <div className="h-6 w-px bg-slate-700"></div>
-                    <label className="flex items-center space-x-2 text-xs text-slate-400 cursor-pointer px-3 hover:text-white transition">
-                        <input type="checkbox" checked={searchDescription} onChange={(e) => setSearchDescription(e.target.checked)} className="accent-blue-500" />
+                    <div className="h-6 w-px bg-line"></div>
+                    <label className="flex items-center space-x-2 text-xs text-inksoft cursor-pointer px-3 hover:text-white transition">
+                        <input type="checkbox" checked={searchDescription} onChange={(e) => setSearchDescription(e.target.checked)} className="accent-accent" />
                         <span>Description</span>
                     </label>
                 </div>
 
                 {activeTab !== 'fresh' && (
                     <div className="flex items-center space-x-2">
-                        <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">Sort By</div>
-                        <div className="flex items-center bg-slate-900 border border-slate-600 rounded-lg overflow-hidden transition hover:border-slate-500">
+                        <div className="text-xs font-bold text-inkfaint uppercase tracking-wider">Sort By</div>
+                        <div className="flex items-center bg-void border border-line2 rounded-lg overflow-hidden transition hover:border-inkfaint">
                             <select 
                                 value={sortKey} 
                                 onChange={(e) => { setSortKey(e.target.value); setSortAsc(false); }} 
-                                className="bg-slate-900 text-slate-200 text-sm px-3 py-1.5 outline-none appearance-none cursor-pointer font-medium"
+                                className="bg-void text-ink text-sm px-3 py-1.5 outline-none appearance-none cursor-pointer font-medium"
                             >
                                 <option value="hunter_score">🎯 Hunter Score</option>
                                 <option value="price">💰 Price</option>
@@ -2656,7 +2659,7 @@ const calculateMarketStatus = (prices: number[]) => {
                             </select>
                             <button 
                                 onClick={() => setSortAsc(!sortAsc)}
-                                className="px-3 py-1.5 hover:bg-slate-700 text-slate-300 border-l border-slate-700 transition"
+                                className="px-3 py-1.5 hover:bg-line text-ink2 border-l border-line transition"
                             >
                                 {sortAsc ? '⬆' : '⬇'}
                             </button>
@@ -2672,7 +2675,7 @@ const calculateMarketStatus = (prices: number[]) => {
                 <div className="flex items-center space-x-4">
                     {/* ➕ NEW "GOOD SCORE" CHECKBOX */}
                   <label className="group flex items-center space-x-2 text-sm cursor-pointer select-none">
-                      <div className={`w-4 h-4 rounded border flex items-center justify-center transition ${showGoodOnly ? 'bg-green-500 border-green-500' : 'border-slate-500'}`}>
+                      <div className={`w-4 h-4 rounded border flex items-center justify-center transition ${showGoodOnly ? 'bg-green-500 border-green-500' : 'border-inkfaint'}`}>
                           {showGoodOnly && <span className="text-black text-[10px] font-bold">✓</span>}
                       </div>
                       <input 
@@ -2681,51 +2684,52 @@ const calculateMarketStatus = (prices: number[]) => {
                           onChange={(e) => setShowGoodOnly(e.target.checked)} 
                           className="hidden" 
                       />
-                      <span className={`transition ${showGoodOnly ? 'text-green-400 font-bold' : 'text-slate-300 group-hover:text-white'}`}>
+                      <span className={`transition ${showGoodOnly ? 'text-green-400 font-bold' : 'text-ink2 group-hover:text-white'}`}>
                           Good Scores (&gt;7)
                       </span>
                   </label>
                     <label className="group flex items-center space-x-2 text-sm cursor-pointer">
-                        <div className={`w-4 h-4 rounded border flex items-center justify-center transition ${showReserved ? 'bg-purple-600 border-purple-600' : 'border-slate-500'}`}>
+                        <div className={`w-4 h-4 rounded border flex items-center justify-center transition ${showReserved ? 'bg-purple-600 border-purple-600' : 'border-inkfaint'}`}>
                             {showReserved && <span className="text-white text-[10px]">✓</span>}
                         </div>
                         <input type="checkbox" checked={showReserved} onChange={(e) => setShowReserved(e.target.checked)} className="hidden" />
-                        <span className="text-slate-300 group-hover:text-white">Reserved</span>
+                        <span className="text-ink2 group-hover:text-white">Reserved</span>
                     </label>
                     <label className="group flex items-center space-x-2 text-sm cursor-pointer">
-                         <div className={`w-4 h-4 rounded border flex items-center justify-center transition ${showHot ? 'bg-red-500 border-red-500' : 'border-slate-500'}`}>
+                         <div className={`w-4 h-4 rounded border flex items-center justify-center transition ${showHot ? 'bg-red-500 border-red-500' : 'border-inkfaint'}`}>
                             {showHot && <span className="text-white text-[10px]">✓</span>}
                         </div>
                         <input type="checkbox" checked={showHot} onChange={(e) => setShowHot(e.target.checked)} className="hidden" />
-                        <span className="text-slate-300 group-hover:text-white">Hot</span>
+                        <span className="text-ink2 group-hover:text-white">Hot</span>
                     </label>
                 </div>
             </div>
         )}
+        </div>
 
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6 scrollbar-thin scrollbar-thumb-line scrollbar-track-transparent">
           
           {/* === KANBAN TAB === */}
           {activeTab === 'kanban' && (
               <div className="grid grid-cols-3 gap-6 h-full">
                   {['inbox', 'negotiating', 'bought'].map(status => (
-                      <div key={status} className="bg-slate-800 rounded-xl border border-slate-700 flex flex-col h-full overflow-hidden">
-                          <div className={`p-4 border-b border-slate-700 font-bold uppercase text-sm ${status === 'inbox' ? 'text-blue-400' : status === 'negotiating' ? 'text-amber-400' : 'text-green-400'}`}>
+                      <div key={status} className="bg-panel rounded-xl border border-line flex flex-col h-full overflow-hidden">
+                          <div className={`p-4 border-b border-line font-bold uppercase text-sm ${status === 'inbox' ? 'text-accent-light' : status === 'negotiating' ? 'text-amber-400' : 'text-green-400'}`}>
                               {status === 'inbox' ? '📥 Inbox' : status === 'negotiating' ? '💬 Negotiating' : '✅ Bought'}
                           </div>
-                          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-900/50">
+                          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-void/50">
                               {watchlist.filter(w => w.status === status).map((w, idx) => (
-                                  <div key={idx} className={`bg-slate-800 p-3 rounded-lg border shadow-sm group hover:border-slate-500 transition ${
+                                  <div key={idx} className={`bg-panel p-3 rounded-lg border shadow-sm group hover:border-inkfaint transition ${
                                       watchlistStatus[w.url] === 'reserved' ? 'border-purple-600' :
                                       (watchlistStatus[w.url] === 'sold' || watchlistStatus[w.url] === 'removed') ? 'border-red-800 opacity-70' :
-                                      'border-slate-700'
+                                      'border-line'
                                   }`}>
                                       <div className="flex gap-3">
                                           <div className="w-16 h-16 bg-black rounded overflow-hidden flex-shrink-0">
                                               <img src={w.image} className="w-full h-full object-cover"/>
                                           </div>
                                           <div className="flex-1 min-w-0">
-                                              <div className="text-xs font-semibold text-slate-200 truncate">{w.title}</div>
+                                              <div className="text-xs font-semibold text-ink truncate">{w.title}</div>
                                               <div className="flex items-center gap-2 mt-1">
                                                   <div className="text-green-400 font-bold text-sm">{w.price}</div>
                                                   {watchlistStatus[w.url] === 'reserved' && (
@@ -2736,9 +2740,9 @@ const calculateMarketStatus = (prices: number[]) => {
                                                   )}
                                               </div>
                                               <div className="flex gap-2 mt-2">
-                                                  <a href={w.url} target="_blank" className="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded">Open</a>
-                                                  {status !== 'inbox' && <button onClick={()=>moveWatchlistItem(w.url, 'inbox')} className="text-[10px] bg-slate-700 hover:bg-slate-600 px-2 py-1 rounded">⬅</button>}
-                                                  {status !== 'bought' && <button onClick={()=>moveWatchlistItem(w.url, status === 'inbox' ? 'negotiating' : 'bought')} className="text-[10px] bg-blue-600 hover:bg-blue-500 px-2 py-1 rounded text-white">➡</button>}
+                                                  <a href={w.url} target="_blank" className="text-[10px] bg-line hover:bg-line2 px-2 py-1 rounded">Open</a>
+                                                  {status !== 'inbox' && <button onClick={()=>moveWatchlistItem(w.url, 'inbox')} className="text-[10px] bg-line hover:bg-line2 px-2 py-1 rounded">⬅</button>}
+                                                  {status !== 'bought' && <button onClick={()=>moveWatchlistItem(w.url, status === 'inbox' ? 'negotiating' : 'bought')} className="text-[10px] bg-accent hover:bg-accent px-2 py-1 rounded text-white">➡</button>}
                                                   {status === 'bought' && <button onClick={()=>handleMoveToStock(w)} className="text-[10px] bg-emerald-600 hover:bg-emerald-500 px-2 py-1 rounded text-white">→ Vault</button>}
                                                   <button onClick={()=>{ db.removeWatchlistItem(w.url); setWatchlist(l => l.filter(x => x.url !== w.url)); }} className="text-[10px] text-red-500 hover:text-red-400 px-2">✕</button>
                                               </div>
@@ -2746,7 +2750,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                       </div>
                                   </div>
                               ))}
-                              {watchlist.filter(w => w.status === status).length === 0 && <div className="text-center text-slate-600 text-xs py-10">Empty</div>}
+                              {watchlist.filter(w => w.status === status).length === 0 && <div className="text-center text-line2 text-xs py-10">Empty</div>}
                           </div>
                       </div>
                   ))}
@@ -2757,12 +2761,12 @@ const calculateMarketStatus = (prices: number[]) => {
           {activeTab === 'history' && (
               <div className="flex h-full gap-6">
                   {/* LEFT: FOLDER SIDEBAR */}
-                  <div className="w-64 bg-slate-800 rounded-xl border border-slate-700 flex flex-col overflow-hidden">
-                      <div className="p-4 bg-slate-900/50 border-b border-slate-700 font-bold text-sm uppercase text-slate-400">📁 Search Folders</div>
+                  <div className="w-64 bg-panel rounded-xl border border-line flex flex-col overflow-hidden">
+                      <div className="p-4 bg-void/50 border-b border-line font-bold text-sm uppercase text-inksoft">📁 Search Folders</div>
                       <div className="flex-1 overflow-y-auto">
                           <button 
                              onClick={() => setSelectedHistoryKeyword("ALL")}
-                             className={`w-full text-left px-4 py-3 text-sm font-medium border-l-4 transition hover:bg-slate-700/50 ${selectedHistoryKeyword === "ALL" ? "border-blue-500 bg-slate-700 text-white" : "border-transparent text-slate-400"}`}
+                             className={`w-full text-left px-4 py-3 text-sm font-medium border-l-4 transition hover:bg-line/50 ${selectedHistoryKeyword === "ALL" ? "border-accent bg-line text-white" : "border-transparent text-inksoft"}`}
                           >
                              🌍 All Items
                           </button>
@@ -2770,43 +2774,43 @@ const calculateMarketStatus = (prices: number[]) => {
                               <button 
                                  key={kw} 
                                  onClick={() => setSelectedHistoryKeyword(kw)}
-                                 className={`w-full text-left px-4 py-3 text-sm font-medium border-l-4 transition hover:bg-slate-700/50 ${selectedHistoryKeyword === kw ? "border-blue-500 bg-slate-700 text-white" : "border-transparent text-slate-400"}`}
+                                 className={`w-full text-left px-4 py-3 text-sm font-medium border-l-4 transition hover:bg-line/50 ${selectedHistoryKeyword === kw ? "border-accent bg-line text-white" : "border-transparent text-inksoft"}`}
                               >
                                  📂 {kw}
                               </button>
                           ))}
                       </div>
-                      <div className="p-3 border-t border-slate-700 bg-slate-900/30">
-                          <button onClick={exportHistory} className="w-full bg-slate-700 hover:bg-slate-600 text-white py-2 rounded text-xs font-bold transition">⬇ Export CSV</button>
+                      <div className="p-3 border-t border-line bg-void/30">
+                          <button onClick={exportHistory} className="w-full bg-line hover:bg-line2 text-white py-2 rounded text-xs font-bold transition">⬇ Export CSV</button>
                       </div>
                   </div>
 
                   {/* RIGHT: CONTENT */}
                   <div className="flex-1 flex flex-col space-y-4">
                       {/* STATS HEADER */}
-                      <div className="flex justify-between items-center bg-slate-800 p-4 rounded-xl border border-slate-700">
+                      <div className="flex justify-between items-center bg-panel p-4 rounded-xl border border-line">
                           <div>
-                              <h3 className="text-lg font-bold text-slate-200">
+                              <h3 className="text-lg font-bold text-ink">
                                   {selectedHistoryKeyword === "ALL" ? "Global Database" : `Folder: ${selectedHistoryKeyword}`}
                               </h3>
-                              <div className="text-slate-400 text-xs mt-1">
+                              <div className="text-inksoft text-xs mt-1">
                                   Found <strong>{historyViewItems.length}</strong> items.
                                   Sold: <strong className="text-red-400">{historyViewItems.filter(h => h.isSold).length}</strong>.
                                   Reserved: <strong className="text-purple-400">{historyViewItems.filter(h => h.isReserved).length}</strong>
                               </div>
                           </div>
                           {selectedHistoryKeyword !== "ALL" && (
-                              <div className="text-right text-xs text-slate-500">
+                              <div className="text-right text-xs text-inkfaint">
                                   Last Scan: {new Date(scanLogs.find(l => l.keyword === selectedHistoryKeyword)?.timestamp || 0).toLocaleString()}
                               </div>
                           )}
                       </div>
                       {/* PRICE EVOLUTION GRAPH */}
                       {selectedHistoryKeyword !== "ALL" && scanLogs.filter(l => l.keyword === selectedHistoryKeyword).length > 1 && (
-                          <div className="bg-slate-800 p-5 rounded-xl border border-slate-700">
-                              <h3 className="text-sm font-bold text-slate-300 mb-4">📈 Price Evolution: {selectedHistoryKeyword}</h3>
+                          <div className="bg-panel p-5 rounded-xl border border-line">
+                              <h3 className="text-sm font-bold text-ink2 mb-4">📈 Price Evolution: {selectedHistoryKeyword}</h3>
                               <div className="h-64">
-                                  <Suspense fallback={<div className="h-full flex items-center justify-center text-slate-600 text-xs">Loading chart…</div>}>
+                                  <Suspense fallback={<div className="h-full flex items-center justify-center text-line2 text-xs">Loading chart…</div>}>
                                       <HistoryPriceChart scanLogs={scanLogs} selectedHistoryKeyword={selectedHistoryKeyword} history={history} />
                                   </Suspense>
                               </div>
@@ -2844,7 +2848,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                   return (
                                       <div className={`mt-3 p-3 rounded-lg border ${isGood ? 'bg-green-900/20 border-green-700/50' : 'bg-red-900/20 border-red-700/50'}`}>
                                           <div className="flex items-center justify-between">
-                                              <span className="text-sm text-slate-300">
+                                              <span className="text-sm text-ink2">
                                                   <strong>Trend Analysis:</strong>
                                               </span>
                                               <div className={`flex items-center gap-2 ${isGood ? 'text-green-400' : 'text-red-400'}`}>
@@ -2854,7 +2858,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                                   </span>
                                               </div>
                                           </div>
-                                          <p className="text-xs text-slate-400 mt-1">
+                                          <p className="text-xs text-inksoft mt-1">
                                               {isGood 
                                                   ? `Prices are dropping! Market average decreased from ${firstAvg.toFixed(0)}€ to ${lastAvg.toFixed(0)}€`
                                                   : `Prices are rising. Market average increased from ${firstAvg.toFixed(0)}€ to ${lastAvg.toFixed(0)}€`
@@ -2866,10 +2870,10 @@ const calculateMarketStatus = (prices: number[]) => {
                           </div>
                       )}
                       {/* TABLE */}
-                      <div className="flex-1 bg-slate-800 rounded-xl border border-slate-700 overflow-hidden relative">
-                        <div className="absolute inset-0 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-600">
+                      <div className="flex-1 bg-panel rounded-xl border border-line overflow-hidden relative">
+                        <div className="absolute inset-0 overflow-y-auto scrollbar-thin scrollbar-thumb-line2">
                             <table className="w-full text-left">
-                                <thead className="bg-slate-900/80 text-slate-400 text-xs uppercase border-b border-slate-700 sticky top-0 z-10">
+                                <thead className="bg-void/80 text-inksoft text-xs uppercase border-b border-line sticky top-0 z-10">
                                     <tr>
                                         <th className="p-4">Status</th>
                                         <th className="p-4">Item</th>
@@ -2879,11 +2883,11 @@ const calculateMarketStatus = (prices: number[]) => {
                                         <th className="p-4">Action</th>
                                     </tr>
                                 </thead>
-                                <tbody className="divide-y divide-slate-700 text-sm">
+                                <tbody className="divide-y divide-line text-sm">
                                     {historyViewItems.map((h, idx) => {
                                         const drop = h.firstPrice - h.lastPrice;
                                         return (
-                                            <tr key={idx} className={`hover:bg-slate-700/30 ${h.isSold ? 'opacity-60 bg-red-900/10' : h.isReserved ? 'bg-purple-900/10' : ''}`}>
+                                            <tr key={idx} className={`hover:bg-line/30 ${h.isSold ? 'opacity-60 bg-red-900/10' : h.isReserved ? 'bg-purple-900/10' : ''}`}>
                                                 <td className="p-4">
                                                     {h.isSold ? (
                                                         <span className="bg-red-900/50 text-red-300 px-2 py-1 rounded text-[10px] font-bold border border-red-700">👻 SOLD/GONE</span>
@@ -2893,17 +2897,17 @@ const calculateMarketStatus = (prices: number[]) => {
                                                         <span className="bg-green-900/30 text-green-400 px-2 py-1 rounded text-[10px] font-bold border border-green-700/50">ACTIVE</span>
                                                     )}
                                                 </td>
-                                                <td className="p-4 font-medium text-slate-200 max-w-xs truncate" title={h.title}>{h.title}</td>
+                                                <td className="p-4 font-medium text-ink max-w-xs truncate" title={h.title}>{h.title}</td>
                                                 <td className="p-4 font-bold text-white">{h.lastPrice}€</td>
                                                 <td className="p-4">
                                                     {drop > 0 ? (
                                                         <span className="text-green-400 font-bold bg-green-900/30 px-2 py-1 rounded text-xs">📉 -{drop}€</span>
                                                     ) : (
-                                                        <span className="text-slate-500">-</span>
+                                                        <span className="text-inkfaint">-</span>
                                                     )}
                                                 </td>
-                                                <td className="p-4 text-slate-500 text-xs">{new Date(h.lastSeen).toLocaleDateString()}</td>
-                                                <td className="p-4"><a href={h.url} target="_blank" className="text-blue-400 hover:underline">View</a></td>
+                                                <td className="p-4 text-inkfaint text-xs">{new Date(h.lastSeen).toLocaleDateString()}</td>
+                                                <td className="p-4"><a href={h.url} target="_blank" className="text-accent-light hover:underline">View</a></td>
                                             </tr>
                                         );
                                     })}
@@ -2930,8 +2934,8 @@ const calculateMarketStatus = (prices: number[]) => {
         <>
           {/* Top Stats Cards */}
           <div className="grid grid-cols-4 gap-4">
-            <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 shadow-lg">
-              <div className="text-slate-400 text-xs uppercase font-bold mb-1">Market Status</div>
+            <div className="bg-panel p-5 rounded-xl border border-line shadow-lg">
+              <div className="text-inksoft text-xs uppercase font-bold mb-1">Market Status</div>
               <div className="flex items-center gap-3">
                 <div 
                   className="w-3 h-3 rounded-full animate-pulse" 
@@ -2941,28 +2945,28 @@ const calculateMarketStatus = (prices: number[]) => {
                   {marketStatus.status}
                 </div>
               </div>
-              <div className="text-xs text-slate-500 mt-2">{marketStatus.description}</div>
-              <div className="text-xs text-slate-400 mt-1">CV: {(marketStatus.cv * 100).toFixed(1)}%</div>
+              <div className="text-xs text-inkfaint mt-2">{marketStatus.description}</div>
+              <div className="text-xs text-inksoft mt-1">CV: {(marketStatus.cv * 100).toFixed(1)}%</div>
             </div>
             
-            <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 shadow-lg">
-              <div className="text-slate-400 text-xs uppercase font-bold mb-1">Market Price</div>
+            <div className="bg-panel p-5 rounded-xl border border-line shadow-lg">
+              <div className="text-inksoft text-xs uppercase font-bold mb-1">Market Price</div>
               <div className="text-3xl font-bold text-white">{marketStats.median} €</div>
-              <div className="text-xs text-slate-500 mt-2">Median &middot; Avg {marketStats.average} €</div>
+              <div className="text-xs text-inkfaint mt-2">Median &middot; Avg {marketStats.average} €</div>
             </div>
             
-            <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 shadow-lg">
-              <div className="text-slate-400 text-xs uppercase font-bold mb-1">Variants Found</div>
+            <div className="bg-panel p-5 rounded-xl border border-line shadow-lg">
+              <div className="text-inksoft text-xs uppercase font-bold mb-1">Variants Found</div>
               <div className="text-3xl font-bold text-purple-400">{variants.length}</div>
-              <div className="text-xs text-slate-500 mt-2">Different configurations</div>
+              <div className="text-xs text-inkfaint mt-2">Different configurations</div>
             </div>
             
-            <div className="bg-slate-800 p-5 rounded-xl border border-slate-700 shadow-lg">
-              <div className="text-slate-400 text-xs uppercase font-bold mb-1">Best Deal</div>
+            <div className="bg-panel p-5 rounded-xl border border-line shadow-lg">
+              <div className="text-inksoft text-xs uppercase font-bold mb-1">Best Deal</div>
               <div className="text-3xl font-bold text-green-400">
                 {Math.min(...filteredItems.map(i => i.cleanPrice || Infinity)).toFixed(0)} €
               </div>
-              <div className="text-xs text-slate-500 mt-2">Lowest price found</div>
+              <div className="text-xs text-inkfaint mt-2">Lowest price found</div>
             </div>
           </div>
 
@@ -2975,62 +2979,62 @@ const calculateMarketStatus = (prices: number[]) => {
             return (
               <div className="grid grid-cols-3 gap-4">
                 {cheapItems.length > 0 && (
-                  <div className="bg-gradient-to-br from-green-900/20 to-slate-800 p-4 rounded-xl border border-green-700/50">
+                  <div className="bg-gradient-to-br from-green-900/20 to-panel p-4 rounded-xl border border-green-700/50">
                     <div className="flex items-center gap-3 mb-2">
                       <span className="text-2xl">🎯</span>
                       <div>
                         <h4 className="font-bold text-green-400 text-sm">Opportunity</h4>
                       </div>
                     </div>
-                    <p className="text-sm text-slate-300">
+                    <p className="text-sm text-ink2">
                       <strong>{cheapItems.length} items</strong> priced 20%+ below average
                     </p>
-                    <p className="text-xs text-slate-400 mt-1">These won't last long - act fast!</p>
+                    <p className="text-xs text-inksoft mt-1">These won't last long - act fast!</p>
                   </div>
                 )}
                 
                 {hotItems.length > 0 && (
-                  <div className="bg-gradient-to-br from-orange-900/20 to-slate-800 p-4 rounded-xl border border-orange-700/50">
+                  <div className="bg-gradient-to-br from-orange-900/20 to-panel p-4 rounded-xl border border-orange-700/50">
                     <div className="flex items-center gap-3 mb-2">
                       <span className="text-2xl">🔥</span>
                       <div>
                         <h4 className="font-bold text-orange-400 text-sm">Hot Items</h4>
                       </div>
                     </div>
-                    <p className="text-sm text-slate-300">
+                    <p className="text-sm text-ink2">
                       <strong>{hotItems.length} fresh listings</strong> with high engagement
                     </p>
-                    <p className="text-xs text-slate-400 mt-1">Recently posted, getting attention</p>
+                    <p className="text-xs text-inksoft mt-1">Recently posted, getting attention</p>
                   </div>
                 )}
                 
                 {marketStatus.status === 'Volatile' && (
-                  <div className="bg-gradient-to-br from-red-900/20 to-slate-800 p-4 rounded-xl border border-red-700/50">
+                  <div className="bg-gradient-to-br from-red-900/20 to-panel p-4 rounded-xl border border-red-700/50">
                     <div className="flex items-center gap-3 mb-2">
                       <span className="text-2xl">⚠️</span>
                       <div>
                         <h4 className="font-bold text-red-400 text-sm">Warning</h4>
                       </div>
                     </div>
-                    <p className="text-sm text-slate-300">
+                    <p className="text-sm text-ink2">
                       Market is <strong>volatile</strong> ({(marketStatus.cv * 100).toFixed(0)}% variance)
                     </p>
-                    <p className="text-xs text-slate-400 mt-1">Prices unpredictable - research carefully</p>
+                    <p className="text-xs text-inksoft mt-1">Prices unpredictable - research carefully</p>
                   </div>
                 )}
                 
                 {marketStatus.status === 'Stable' && (
-                  <div className="bg-gradient-to-br from-blue-900/20 to-slate-800 p-4 rounded-xl border border-blue-700/50">
+                  <div className="bg-gradient-to-br from-accent-dark/20 to-panel p-4 rounded-xl border border-accent-dark/50">
                     <div className="flex items-center gap-3 mb-2">
                       <span className="text-2xl">📊</span>
                       <div>
-                        <h4 className="font-bold text-blue-400 text-sm">Trend</h4>
+                        <h4 className="font-bold text-accent-light text-sm">Trend</h4>
                       </div>
                     </div>
-                    <p className="text-sm text-slate-300">
+                    <p className="text-sm text-ink2">
                       Market is <strong>stable</strong> - predictable pricing
                     </p>
-                    <p className="text-xs text-slate-400 mt-1">Good time to buy with confidence</p>
+                    <p className="text-xs text-inksoft mt-1">Good time to buy with confidence</p>
                   </div>
                 )}
               </div>
@@ -3039,21 +3043,21 @@ const calculateMarketStatus = (prices: number[]) => {
 
           {/* Variant Comparison Table (if multiple variants detected) */}
           {variants.length > 1 && (
-            <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
-              <div className="p-4 bg-slate-900/50 border-b border-slate-700">
-                <h3 className="font-bold text-slate-200 text-lg">
+            <div className="bg-panel rounded-xl border border-line overflow-hidden">
+              <div className="p-4 bg-void/50 border-b border-line">
+                <h3 className="font-bold text-ink text-lg">
                   {productType === 'iphone' ? '📱 iPhone Variants' : 
                    productType === 'macbook' ? '💻 MacBook Variants' : 
                    '📦 Product Variants'}
                 </h3>
-                <p className="text-xs text-slate-400 mt-1">
+                <p className="text-xs text-inksoft mt-1">
                   Found {variants.length} different configurations • Click to view best deal
                 </p>
               </div>
               
               <div className="overflow-x-auto">
                 <table className="w-full">
-                  <thead className="bg-slate-900/80 text-slate-400 text-xs uppercase border-b border-slate-700">
+                  <thead className="bg-void/80 text-inksoft text-xs uppercase border-b border-line">
                     <tr>
                       <th className="p-3 text-left">Model</th>
                       {productType === 'iphone' && <th className="p-3">Storage</th>}
@@ -3067,22 +3071,22 @@ const calculateMarketStatus = (prices: number[]) => {
                       <th className="p-3">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-700 text-sm">
+                  <tbody className="divide-y divide-line text-sm">
                     {variants
                       .sort((a: any, b: any) => b.items.length - a.items.length)
                       .map((variant: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-slate-700/30 transition">
-                          <td className="p-3 font-semibold text-slate-200">{variant.model}</td>
+                        <tr key={idx} className="hover:bg-line/30 transition">
+                          <td className="p-3 font-semibold text-ink">{variant.model}</td>
                           {productType === 'iphone' && (
-                            <td className="p-3 text-center text-slate-300">{variant.storage}</td>
+                            <td className="p-3 text-center text-ink2">{variant.storage}</td>
                           )}
                           {productType === 'iphone' && (
                             <td className="p-3 text-center">
                               <span className={`px-2 py-1 rounded text-xs font-medium ${
                                 variant.condition === 'New' ? 'bg-green-900/30 text-green-400 border border-green-700/50' :
                                 variant.condition === 'Broken' ? 'bg-red-900/30 text-red-400 border border-red-700/50' :
-                                variant.condition === 'Like New' ? 'bg-blue-900/30 text-blue-400 border border-blue-700/50' :
-                                'bg-slate-700 text-slate-300'
+                                variant.condition === 'Like New' ? 'bg-accent-dark/30 text-accent-light border border-accent-dark/50' :
+                                'bg-line text-ink2'
                               }`}>
                                 {variant.condition}
                               </span>
@@ -3092,17 +3096,17 @@ const calculateMarketStatus = (prices: number[]) => {
                             <td className="p-3 text-center">
                               <span className={`px-2 py-1 rounded text-xs font-medium ${
                                 variant.chip?.startsWith('M') ? 'bg-purple-900/30 text-purple-400 border border-purple-700/50' :
-                                'bg-slate-700 text-slate-300'
+                                'bg-line text-ink2'
                               }`}>
                                 {variant.chip}
                               </span>
                             </td>
                           )}
                           {productType === 'macbook' && (
-                            <td className="p-3 text-center text-slate-300">{variant.size || '-'}</td>
+                            <td className="p-3 text-center text-ink2">{variant.size || '-'}</td>
                           )}
                           <td className="p-3 text-center">
-                            <span className="bg-slate-700 px-2 py-1 rounded text-xs font-mono">
+                            <span className="bg-line px-2 py-1 rounded text-xs font-mono">
                               {variant.items.length}
                             </span>
                           </td>
@@ -3113,7 +3117,7 @@ const calculateMarketStatus = (prices: number[]) => {
                             <div className="font-bold text-green-400 font-mono">
                               {variant.minPrice.toFixed(0)}€
                             </div>
-                            <div className="text-xs text-slate-500">
+                            <div className="text-xs text-inkfaint">
                               {(((variant.avgPrice - variant.minPrice) / variant.avgPrice) * 100).toFixed(0)}% off
                             </div>
                           </td>
@@ -3131,7 +3135,7 @@ const calculateMarketStatus = (prices: number[]) => {
                               <a href={variant.bestDeal?.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-block bg-blue-600 hover:bg-blue-500 px-3 py-1 rounded text-xs text-white font-semibold transition"
+                              className="inline-block bg-accent hover:bg-accent px-3 py-1 rounded text-xs text-white font-semibold transition"
                             >
                               View →
                             </a>
@@ -3157,12 +3161,12 @@ const calculateMarketStatus = (prices: number[]) => {
                 
                 return (
                   <>
-                    <div className="bg-gradient-to-br from-green-900/20 to-slate-800 p-6 rounded-xl border border-green-700/50">
+                    <div className="bg-gradient-to-br from-green-900/20 to-panel p-6 rounded-xl border border-green-700/50">
                       <div className="flex items-center gap-3 mb-4">
                         <span className="text-4xl">🏆</span>
                         <div>
                           <h4 className="font-bold text-green-400 text-lg">Best Overall Deal</h4>
-                          <p className="text-xs text-slate-400">Highest hunter score across all variants</p>
+                          <p className="text-xs text-inksoft">Highest hunter score across all variants</p>
                         </div>
                       </div>
                       <div className="text-xl font-bold text-white mb-2">
@@ -3172,7 +3176,7 @@ const calculateMarketStatus = (prices: number[]) => {
                         {bestOverall.minPrice.toFixed(0)}€
                       </div>
                       <div className="flex justify-between items-center">
-                        <div className="text-sm text-slate-300">
+                        <div className="text-sm text-ink2">
                           Score: <span className="font-bold text-green-400">{bestOverall.bestDeal?.hunterScore?.toFixed(1)}</span>
                         </div>
                         
@@ -3186,21 +3190,21 @@ const calculateMarketStatus = (prices: number[]) => {
                       </div>
                     </div>
                     
-                    <div className="bg-gradient-to-br from-blue-900/20 to-slate-800 p-6 rounded-xl border border-blue-700/50">
+                    <div className="bg-gradient-to-br from-accent-dark/20 to-panel p-6 rounded-xl border border-accent-dark/50">
                       <div className="flex items-center gap-3 mb-4">
                         <span className="text-4xl">🔥</span>
                         <div>
-                          <h4 className="font-bold text-blue-400 text-lg">Most Popular Variant</h4>
-                          <p className="text-xs text-slate-400">Highest supply = competitive pricing</p>
+                          <h4 className="font-bold text-accent-light text-lg">Most Popular Variant</h4>
+                          <p className="text-xs text-inksoft">Highest supply = competitive pricing</p>
                         </div>
                       </div>
                       <div className="text-xl font-bold text-white mb-2">
                         {mostPopular.model} {mostPopular.storage || mostPopular.chip || ''}
                       </div>
-                      <div className="text-2xl text-slate-300 mb-4">
+                      <div className="text-2xl text-ink2 mb-4">
                         {mostPopular.items.length} listings
                       </div>
-                      <div className="text-sm text-slate-400">
+                      <div className="text-sm text-inksoft">
                         Avg: <span className="font-mono font-bold text-white">{mostPopular.avgPrice.toFixed(0)}€</span>
                         {' • '}
                         Best: <span className="font-mono font-bold text-green-400">{mostPopular.minPrice.toFixed(0)}€</span>
@@ -3214,10 +3218,10 @@ const calculateMarketStatus = (prices: number[]) => {
 
           {/* Reserved Items Section (kept from original) */}
           <div>
-            <h3 className="text-xl font-bold text-slate-200 mb-4">Confirmed Deals (Reserved Items)</h3>
-            <div className="bg-slate-800 rounded-xl border border-slate-700 overflow-hidden">
+            <h3 className="text-xl font-bold text-ink mb-4">Confirmed Deals (Reserved Items)</h3>
+            <div className="bg-panel rounded-xl border border-line overflow-hidden">
               <table className="w-full text-left">
-                <thead className="bg-slate-900/50 text-slate-400 text-xs uppercase">
+                <thead className="bg-void/50 text-inksoft text-xs uppercase">
                   <tr>
                     <th className="p-4">Item</th>
                     <th className="p-4">Final Price</th>
@@ -3225,14 +3229,14 @@ const calculateMarketStatus = (prices: number[]) => {
                     <th className="p-4">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-700">
+                <tbody className="divide-y divide-line">
                   {marketStats.reservedItems.map((item: any, idx: number) => (
-                    <tr key={idx} className="hover:bg-slate-700/30">
-                      <td className="p-3 font-medium text-slate-200">{item.title}</td>
+                    <tr key={idx} className="hover:bg-line/30">
+                      <td className="p-3 font-medium text-ink">{item.title}</td>
                       <td className="p-3 font-bold text-green-400">{item.price}</td>
-                      <td className="p-3 text-xs font-mono text-slate-400">👁️ {item.views} ❤️ {item.likes}</td>
+                      <td className="p-3 text-xs font-mono text-inksoft">👁️ {item.views} ❤️ {item.likes}</td>
                       <td className="p-3">
-                        <a href={item.url} target="_blank" className="text-blue-400 text-xs hover:underline">
+                        <a href={item.url} target="_blank" className="text-accent-light text-xs hover:underline">
                           View
                         </a>
                       </td>
@@ -3258,17 +3262,17 @@ const calculateMarketStatus = (prices: number[]) => {
                      </div>
                  )}
                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                 {sortedItems.length === 0 ? <div className="col-span-full text-center text-slate-500 py-20">No fresh items found.</div> : (
+                 {sortedItems.length === 0 ? <div className="col-span-full text-center text-inkfaint py-20">No fresh items found.</div> : (
                     sortedItems.map((item, idx) => (
                         <div 
                             key={idx} 
                             // UPDATED: Dynamic Border Color (Purple if Reserved, otherwise Amber)
-                            className={`block bg-slate-800 rounded-xl overflow-hidden border group hover:-translate-y-1 hover:shadow-2xl transition relative ${item.is_reserved ? 'border-purple-500 shadow-purple-900/20' : 'border-amber-500 shadow-amber-900/10'}`}
+                            className={`block bg-panel rounded-xl overflow-hidden border group hover:-translate-y-1 hover:shadow-2xl transition relative ${item.is_reserved ? 'border-purple-500 shadow-purple-900/20' : 'border-amber-500 shadow-amber-900/10'}`}
                         >
                            {/* Add to Watchlist Button */}
                            <button 
                                 onClick={(e) => { e.preventDefault(); toggleWatchlist(item); }}
-                                className={`absolute top-3 right-3 z-30 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w=>w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-slate-900/80 text-slate-400 hover:text-white'}`}
+                                className={`absolute top-3 right-3 z-30 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w=>w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-void/80 text-inksoft hover:text-white'}`}
                            >
                                📌
                            </button>
@@ -3283,7 +3287,7 @@ const calculateMarketStatus = (prices: number[]) => {
                               {/* 👇 3. NEW "SEEN" BADGE */}
                               {visitedUrls.has(item.url) && (
                                   <div className="absolute inset-0 z-50 pointer-events-none flex items-center justify-center">
-                                      <div className="bg-slate-900/90 border border-slate-500 text-slate-300 px-3 py-1 rounded-full text-xs font-bold uppercase shadow-2xl backdrop-blur-md transform -rotate-12">
+                                      <div className="bg-void/90 border border-inkfaint text-ink2 px-3 py-1 rounded-full text-xs font-bold uppercase shadow-2xl backdrop-blur-md transform -rotate-12">
                                           👁️ SEEN
                                       </div>
                                   </div>
@@ -3301,16 +3305,16 @@ const calculateMarketStatus = (prices: number[]) => {
                                   </div>
                               )}
 
-                               <div className="h-48 overflow-hidden bg-slate-900 relative">
-                                   {item.image ? <img src={item.image} className={`w-full h-full object-cover transition ${item.is_reserved ? 'opacity-50 grayscale' : 'opacity-90 group-hover:opacity-100'}`}/> : <div className="flex h-full items-center justify-center text-xs text-slate-600">NO IMAGE</div>}
+                               <div className="h-48 overflow-hidden bg-void relative">
+                                   {item.image ? <img src={item.image} className={`w-full h-full object-cover transition ${item.is_reserved ? 'opacity-50 grayscale' : 'opacity-90 group-hover:opacity-100'}`}/> : <div className="flex h-full items-center justify-center text-xs text-line2">NO IMAGE</div>}
                                </div>
                                <div className="p-4">
-                                   <h3 className="font-semibold text-sm h-10 overflow-hidden text-slate-200 leading-tight mb-3" title={item.title}>{item.title}</h3>
+                                   <h3 className="font-semibold text-sm h-10 overflow-hidden text-ink leading-tight mb-3" title={item.title}>{item.title}</h3>
                                    <div className="flex justify-between items-center mb-2">
                                         <span className={`text-lg font-bold ${item.is_reserved ? 'text-purple-400' : 'text-green-400'}`}>{item.price}</span>
-                                        <span className="text-xs text-slate-400 font-mono">Score: {item.hunterScore}</span>
+                                        <span className="text-xs text-inksoft font-mono">Score: {item.hunterScore}</span>
                                    </div>
-                                   <div className="flex justify-between items-center border-t border-slate-700 pt-3 text-xs text-slate-500 font-mono">
+                                   <div className="flex justify-between items-center border-t border-line pt-3 text-xs text-inkfaint font-mono">
                                         <div className="flex space-x-3">
                                             <span className="flex items-center space-x-1"><span>👁️</span><span>{item.views}</span></span>
                                             <span className="flex items-center space-x-1"><span>❤️</span><span>{item.likes}</span></span>
@@ -3327,11 +3331,11 @@ const calculateMarketStatus = (prices: number[]) => {
 
           {/* === GRID / TABLE VIEWS === */}
           {(activeTab === 'grid' || activeTab === 'table') && (
-            <div className={activeTab === 'grid' ? "grid grid-cols-1 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6" : "bg-slate-800 rounded-xl border border-slate-700 overflow-hidden overflow-x-auto"}>
+            <div className={activeTab === 'grid' ? "grid grid-cols-1 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6" : "bg-panel rounded-xl border border-line overflow-hidden overflow-x-auto"}>
               
               {activeTab === 'table' && (
                  <table className="w-full text-left">
-                    <thead className="bg-slate-900/80 text-slate-400 text-xs uppercase border-b border-slate-700">
+                    <thead className="bg-void/80 text-inksoft text-xs uppercase border-b border-line">
                         <tr>
                             <th className="p-4">Score</th>
                             <th className="p-4">Thumb</th>
@@ -3342,9 +3346,9 @@ const calculateMarketStatus = (prices: number[]) => {
                             <th className="p-4">Action</th>
                         </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-700">
+                    <tbody className="divide-y divide-line">
                         {sortedItems.map((item, idx) => (
-                            <tr key={idx} className={`hover:bg-slate-700/30 ${item.is_reserved ? 'bg-purple-900/20' : ''}`}>
+                            <tr key={idx} className={`hover:bg-line/30 ${item.is_reserved ? 'bg-purple-900/20' : ''}`}>
                                 {/* UPDATED COLOR LOGIC FOR 0-10 SCORE */}
                                 <td className="p-3">
                                     <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ${
@@ -3355,25 +3359,25 @@ const calculateMarketStatus = (prices: number[]) => {
                                         {item.hunterScore}
                                     </div>
                                 </td>
-                                <td className="p-3"><div className="w-12 h-12 bg-slate-900 rounded overflow-hidden">{item.image && <img src={item.image} className="w-full h-full object-cover"/>}</div></td>
+                                <td className="p-3"><div className="w-12 h-12 bg-void rounded overflow-hidden">{item.image && <img src={item.image} className="w-full h-full object-cover"/>}</div></td>
                                 <td className="p-3">
-                                    <div className="font-medium text-slate-200 text-sm truncate max-w-xs" title={item.title}>{item.title}</div>
+                                    <div className="font-medium text-ink text-sm truncate max-w-xs" title={item.title}>{item.title}</div>
                                     <div className="flex space-x-1 mt-1">
                                         {item.isRisky && <span className="text-[9px] bg-red-600 px-1 rounded text-white font-bold">⚠️ RISKY</span>}
                                         {item.hasPriceDrop && <span className="text-[9px] bg-green-600 px-1 rounded text-white font-bold">📉 DROP</span>}
                                         {item.is_reserved && <span className="text-[9px] bg-purple-600 px-1 rounded text-white font-bold">RESERVED</span>}
                                     </div>
                                 </td>
-                                <td className="p-3 text-xs font-mono text-slate-400">
+                                <td className="p-3 text-xs font-mono text-inksoft">
                                     <div>👁️ {item.views}</div>
                                     <div className="text-red-400">❤️ {item.likes}</div>
                                 </td>
-                                <td className="p-3 text-xs text-slate-300 font-mono">
+                                <td className="p-3 text-xs text-ink2 font-mono">
                                     {getDynamicTimeAgo(item)}
                                 </td>
                                 <td className="p-3 font-bold text-green-400">{item.price}</td>
                                 <td className="p-3 flex gap-2">
-                                    <a href={item.url} target="_blank" className="text-blue-400 text-sm hover:underline">Open</a>
+                                    <a href={item.url} target="_blank" className="text-accent-light text-sm hover:underline">Open</a>
                                     <button onClick={() => toggleWatchlist(item)} className="text-pink-400 text-sm hover:text-pink-300">📌</button>
                                 </td>
                             </tr>
@@ -3390,11 +3394,11 @@ const calculateMarketStatus = (prices: number[]) => {
                         e.preventDefault(); 
                         handleBlockSeller(item.sellerName);
                     }}
-                 className={`block bg-slate-800 rounded-xl overflow-hidden border group hover:-translate-y-1 hover:shadow-2xl transition relative ${item.is_reserved ? 'border-purple-500 shadow-purple-900/20' : item.hunterScore >= 80 ? 'border-green-500 shadow-green-900/20' : 'border-slate-700'}`}>
+                 className={`block bg-panel rounded-xl overflow-hidden border group hover:-translate-y-1 hover:shadow-2xl transition relative ${item.is_reserved ? 'border-purple-500 shadow-purple-900/20' : item.hunterScore >= 80 ? 'border-green-500 shadow-green-900/20' : 'border-line'}`}>
                     {/* Watchlist Btn */}
                     <button 
                         onClick={(e) => { e.preventDefault(); toggleWatchlist(item); }}
-                        className={`absolute top-3 right-3 z-30 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w=>w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-slate-900/80 text-slate-400 hover:text-white'}`}
+                        className={`absolute top-3 right-3 z-30 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition ${watchlist.some(w=>w.url === item.url) ? 'bg-pink-600 text-white' : 'bg-void/80 text-inksoft hover:text-white'}`}
                     >
                         📌
                     </button>
@@ -3409,7 +3413,7 @@ const calculateMarketStatus = (prices: number[]) => {
                         {/* 👇 3. THE "SEEN" BADGE */}
                         {visitedUrls.has(item.url) && (
                             <div className="absolute inset-0 z-50 pointer-events-none flex items-center justify-center">
-                                <div className="bg-slate-900/90 border border-slate-500 text-slate-300 px-3 py-1 rounded-full text-xs font-bold uppercase shadow-2xl backdrop-blur-md transform -rotate-12">
+                                <div className="bg-void/90 border border-inkfaint text-ink2 px-3 py-1 rounded-full text-xs font-bold uppercase shadow-2xl backdrop-blur-md transform -rotate-12">
                                     👁️ SEEN
                                 </div>
                             </div>
@@ -3425,27 +3429,27 @@ const calculateMarketStatus = (prices: number[]) => {
                         </div>
                         
                         {/* IMAGE (With Fade Effect) */}
-                        <div className={`h-48 overflow-hidden bg-slate-900 relative transition duration-500 ${
+                        <div className={`h-48 overflow-hidden bg-void relative transition duration-500 ${
                             visitedUrls.has(item.url) ? 'opacity-40 grayscale' : 'opacity-90 group-hover:opacity-100'
                         }`}>
-                            {item.image ? <img src={item.image} className="w-full h-full object-cover"/> : <div className="flex h-full items-center justify-center text-xs text-slate-600">NO IMAGE</div>}
+                            {item.image ? <img src={item.image} className="w-full h-full object-cover"/> : <div className="flex h-full items-center justify-center text-xs text-line2">NO IMAGE</div>}
                             {item.time_ago && <div className="absolute bottom-0 w-full bg-gradient-to-t from-black/80 to-transparent p-3 pt-8"><span className="text-xs text-white">🕒 {getDynamicTimeAgo(item)}</span></div>}
                         </div>
                         
                         {/* CARD CONTENT */}
                         <div className="p-4">
-                            <h3 className="font-semibold text-sm h-10 overflow-hidden text-slate-200 leading-tight mb-3" title={item.title}>{item.title}</h3>
+                            <h3 className="font-semibold text-sm h-10 overflow-hidden text-ink leading-tight mb-3" title={item.title}>{item.title}</h3>
                             <div className="flex justify-between items-center mb-2">
                                 <div className="flex flex-col">
                                     <span className="text-lg font-bold text-green-400">{item.price}</span>
                                     {item.hasPriceDrop && <span className="text-[10px] text-green-400 font-bold">📉 Dropped {item.dropAmount}€</span>}
                                 </div>
-                                <div className="text-xs text-right text-slate-400">
-                                    <div className="text-slate-300">{item.sellerName}</div>
+                                <div className="text-xs text-right text-inksoft">
+                                    <div className="text-ink2">{item.sellerName}</div>
                                     <div>{item.sellerRating}★ ({item.sellerReviews})</div>
                                 </div>
                             </div>
-                            <div className="flex justify-between items-center border-t border-slate-700 pt-3 text-xs text-slate-500 font-mono">
+                            <div className="flex justify-between items-center border-t border-line pt-3 text-xs text-inkfaint font-mono">
                                 <div className="flex space-x-3">
                                     <span className="flex items-center space-x-1"><span>👁️</span><span>{item.views}</span></span>
                                     <span className="flex items-center space-x-1"><span>❤️</span><span>{item.likes}</span></span>
@@ -3461,7 +3465,7 @@ const calculateMarketStatus = (prices: number[]) => {
 
           {/* === NEW PRO VISUALS TAB (FIXED LAYOUT) === */}
           {activeTab === 'visuals' && marketStats && (
-             <Suspense fallback={<div className="h-full min-h-[400px] flex items-center justify-center text-slate-600 text-sm">Loading visuals…</div>}>
+             <Suspense fallback={<div className="h-full min-h-[400px] flex items-center justify-center text-line2 text-sm">Loading visuals…</div>}>
                  <VisualsPanel marketStats={marketStats} filteredItems={filteredItems} />
              </Suspense>
           )}
@@ -3473,29 +3477,29 @@ const calculateMarketStatus = (prices: number[]) => {
           {/* Rendered outside the mobile/desktop branch so it's reachable from both */}
       {showSettings && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-10 animate-fade-in">
-          <div className="bg-slate-900 w-full max-w-5xl h-full max-h-[90vh] rounded-2xl border border-slate-700 shadow-2xl overflow-hidden flex flex-col animate-pop-in">
+          <div className="bg-void w-full max-w-5xl h-full max-h-[90vh] rounded-2xl border border-line shadow-2xl overflow-hidden flex flex-col animate-pop-in">
             
             {/* --- MODAL HEADER --- */}
-            <div className="bg-slate-800 p-6 border-b border-slate-700 flex justify-between items-center">
+            <div className="bg-panel p-6 border-b border-line flex justify-between items-center">
               <div>
                 <h2 className="text-2xl font-bold text-white flex items-center gap-3">
                   <span className="text-3xl">⚙️</span> Engine Configuration
                 </h2>
-                <p className="text-slate-400 text-sm mt-1">Global rules for <strong>ALL</strong> active searches.</p>
+                <p className="text-inksoft text-sm mt-1">Global rules for <strong>ALL</strong> active searches.</p>
               </div>
               <button 
                 onClick={() => setShowSettings(false)}
-                className="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg font-bold transition"
+                className="bg-line hover:bg-line2 text-white px-4 py-2 rounded-lg font-bold transition"
               >
                 Close ✕
               </button>
             </div>
 
             {/* --- SCROLLABLE CONTENT AREA --- */}
-            <div className="flex-1 overflow-y-auto p-8 space-y-8 scrollbar-thin scrollbar-thumb-slate-700">
+            <div className="flex-1 overflow-y-auto p-8 space-y-8 scrollbar-thin scrollbar-thumb-line">
                 
                 {/* 1. BRAIN SCAN - MASTER CONTROL */}
-                <div className="bg-slate-800 p-8 rounded-xl border border-slate-700">
+                <div className="bg-panel p-8 rounded-xl border border-line">
                   <h3 className="text-2xl font-bold mb-6 flex items-center gap-3 text-white">
                     <span>🧠</span>
                     <span>Brain Scan - Master Control</span>
@@ -3504,38 +3508,38 @@ const calculateMarketStatus = (prices: number[]) => {
                   <div className="space-y-6">
                     {/* Queue Behavior */}
                     <div>
-                      <h4 className="text-sm font-bold text-slate-400 uppercase mb-4">⏱️ Queue Behavior</h4>
+                      <h4 className="text-sm font-bold text-inksoft uppercase mb-4">⏱️ Queue Behavior</h4>
                       <div className="space-y-4">
                         <div>
-                          <div className="flex justify-between text-sm mb-2 text-slate-300">
+                          <div className="flex justify-between text-sm mb-2 text-ink2">
                             <span>Wait Between Scans</span>
-                            <span className="font-mono text-blue-400">{Math.floor(scanSettings.waitBetweenScans / 60)}m {scanSettings.waitBetweenScans % 60}s</span>
+                            <span className="font-mono text-accent-light">{Math.floor(scanSettings.waitBetweenScans / 60)}m {scanSettings.waitBetweenScans % 60}s</span>
                           </div>
                           <input
                             type="range" min="30" max="600" step="30"
                             value={scanSettings.waitBetweenScans}
                             onChange={(e) => setScanSettings({...scanSettings, waitBetweenScans: parseInt(e.target.value)})}
-                            className="w-full h-2 bg-slate-700 rounded-lg accent-blue-500"
+                            className="w-full h-2 bg-line rounded-lg accent-accent"
                           />
-                          <div className="text-xs text-slate-500 mt-1">Minimum time between any two scans (prevents blocking)</div>
+                          <div className="text-xs text-inkfaint mt-1">Minimum time between any two scans (prevents blocking)</div>
                         </div>
 
                         <div>
-                          <div className="flex justify-between text-sm mb-2 text-slate-300">
+                          <div className="flex justify-between text-sm mb-2 text-ink2">
                             <span>Max Scans Per Hour</span>
-                            <span className="font-mono text-blue-400">{scanSettings.maxScansPerHour}</span>
+                            <span className="font-mono text-accent-light">{scanSettings.maxScansPerHour}</span>
                           </div>
                           <input
                             type="range" min="5" max="60" step="5"
                             value={scanSettings.maxScansPerHour}
                             onChange={(e) => setScanSettings({...scanSettings, maxScansPerHour: parseInt(e.target.value)})}
-                            className="w-full h-2 bg-slate-700 rounded-lg accent-blue-500"
+                            className="w-full h-2 bg-line rounded-lg accent-accent"
                           />
-                          <div className="text-xs text-slate-500 mt-1">Hard cap on scans in any rolling hour, regardless of pacing above</div>
+                          <div className="text-xs text-inkfaint mt-1">Hard cap on scans in any rolling hour, regardless of pacing above</div>
                         </div>
 
                         <div>
-                          <div className="flex justify-between text-sm mb-2 text-slate-300">
+                          <div className="flex justify-between text-sm mb-2 text-ink2">
                             <span>Re-Queue Interval (Auto-Monitor)</span>
                             <span className="font-mono text-green-400">{Math.floor(scanSettings.reQueueInterval / 60)}m</span>
                           </div>
@@ -3543,13 +3547,13 @@ const calculateMarketStatus = (prices: number[]) => {
                             type="range" min="120" max="1800" step="60"
                             value={scanSettings.reQueueInterval} 
                             onChange={(e) => setScanSettings({...scanSettings, reQueueInterval: parseInt(e.target.value)})}
-                            className="w-full h-2 bg-slate-700 rounded-lg accent-green-500" 
+                            className="w-full h-2 bg-line rounded-lg accent-green-500" 
                           />
-                          <div className="text-xs text-slate-500 mt-1">How often monitored tabs re-scan automatically</div>
+                          <div className="text-xs text-inkfaint mt-1">How often monitored tabs re-scan automatically</div>
                         </div>
                         
                         <div>
-                          <div className="flex justify-between text-sm mb-2 text-slate-300">
+                          <div className="flex justify-between text-sm mb-2 text-ink2">
                             <span>Max Queue Size</span>
                             <span className="font-mono text-purple-400">{scanSettings.maxQueueSize} tabs</span>
                           </div>
@@ -3557,90 +3561,90 @@ const calculateMarketStatus = (prices: number[]) => {
                             type="range" min="5" max="50" step="5"
                             value={scanSettings.maxQueueSize} 
                             onChange={(e) => setScanSettings({...scanSettings, maxQueueSize: parseInt(e.target.value)})}
-                            className="w-full h-2 bg-slate-700 rounded-lg accent-purple-500" 
+                            className="w-full h-2 bg-line rounded-lg accent-purple-500" 
                           />
                         </div>
                       </div>
                     </div>
 
                     {/* Deep Scan Settings */}
-                    <div className="pt-6 border-t border-slate-700">
-                      <h4 className="text-sm font-bold text-slate-400 uppercase mb-4">📦 Deep Scan Settings</h4>
+                    <div className="pt-6 border-t border-line">
+                      <h4 className="text-sm font-bold text-inksoft uppercase mb-4">📦 Deep Scan Settings</h4>
                       <div className="grid grid-cols-2 gap-4">
                         <div>
-                          <label className="text-sm mb-2 block text-slate-300">Batch Size</label>
+                          <label className="text-sm mb-2 block text-ink2">Batch Size</label>
                           <input 
                             type="number" min="5" max="30"
                             value={scanSettings.batchSize}
                             onChange={(e) => setScanSettings({...scanSettings, batchSize: parseInt(e.target.value)})}
-                            className="w-full bg-slate-700 p-2 rounded border border-slate-600 text-sm text-white"
+                            className="w-full bg-line p-2 rounded border border-line2 text-sm text-white"
                           />
-                          <div className="text-xs text-slate-500 mt-1">Items per batch</div>
+                          <div className="text-xs text-inkfaint mt-1">Items per batch</div>
                         </div>
                         
                         <div>
-                          <label className="text-sm mb-2 block text-slate-300">Batch Delay (seconds)</label>
+                          <label className="text-sm mb-2 block text-ink2">Batch Delay (seconds)</label>
                           <input 
                             type="number" min="1" max="10"
                             value={scanSettings.batchDelay}
                             onChange={(e) => setScanSettings({...scanSettings, batchDelay: parseInt(e.target.value)})}
-                            className="w-full bg-slate-700 p-2 rounded border border-slate-600 text-sm text-white"
+                            className="w-full bg-line p-2 rounded border border-line2 text-sm text-white"
                           />
                         </div>
                       </div>
                     </div>
 
                     {/* Safety Toggles */}
-                    <div className="pt-6 border-t border-slate-700">
-                      <h4 className="text-sm font-bold text-slate-400 uppercase mb-4">🛡️ Safety & Notifications</h4>
+                    <div className="pt-6 border-t border-line">
+                      <h4 className="text-sm font-bold text-inksoft uppercase mb-4">🛡️ Safety & Notifications</h4>
                       <div className="grid grid-cols-2 gap-4">
-                        <label className="flex items-center space-x-3 p-3 bg-slate-700/30 rounded cursor-pointer hover:bg-slate-700/50 transition">
+                        <label className="flex items-center space-x-3 p-3 bg-line/30 rounded cursor-pointer hover:bg-line/50 transition">
                           <input 
                             type="checkbox" checked={scanSettings.antiBanMode}
                             onChange={(e) => setScanSettings({...scanSettings, antiBanMode: e.target.checked})}
-                            className="w-5 h-5 accent-blue-500"
+                            className="w-5 h-5 accent-accent"
                           />
-                          <span className="text-sm text-slate-200">Anti-Ban Mode</span>
+                          <span className="text-sm text-ink">Anti-Ban Mode</span>
                         </label>
                         
-                        <label className="flex items-center space-x-3 p-3 bg-slate-700/30 rounded cursor-pointer hover:bg-slate-700/50 transition">
+                        <label className="flex items-center space-x-3 p-3 bg-line/30 rounded cursor-pointer hover:bg-line/50 transition">
                           <input 
                             type="checkbox" checked={scanSettings.notifyOnCompletion}
                             onChange={(e) => setScanSettings({...scanSettings, notifyOnCompletion: e.target.checked})}
                             className="w-5 h-5 accent-green-500"
                           />
-                          <span className="text-sm text-slate-200">Notify on Completion</span>
+                          <span className="text-sm text-ink">Notify on Completion</span>
                         </label>
                         
-                        <label className="flex items-center space-x-3 p-3 bg-slate-700/30 rounded cursor-pointer hover:bg-slate-700/50 transition">
+                        <label className="flex items-center space-x-3 p-3 bg-line/30 rounded cursor-pointer hover:bg-line/50 transition">
                           <input 
                             type="checkbox" checked={scanSettings.notifyOnErrors}
                             onChange={(e) => setScanSettings({...scanSettings, notifyOnErrors: e.target.checked})}
                             className="w-5 h-5 accent-red-500"
                           />
-                          <span className="text-sm text-slate-200">Notify on Errors</span>
+                          <span className="text-sm text-ink">Notify on Errors</span>
                         </label>
                         
-                        <label className="flex items-center space-x-3 p-3 bg-slate-700/30 rounded cursor-pointer hover:bg-slate-700/50 transition">
+                        <label className="flex items-center space-x-3 p-3 bg-line/30 rounded cursor-pointer hover:bg-line/50 transition">
                           <input 
                             type="checkbox" checked={scanSettings.notifyOnNewItems}
                             onChange={(e) => setScanSettings({...scanSettings, notifyOnNewItems: e.target.checked})}
                             className="w-5 h-5 accent-yellow-500"
                           />
-                          <span className="text-sm text-slate-200">Notify on New Items</span>
+                          <span className="text-sm text-ink">Notify on New Items</span>
                         </label>
                       </div>
                     </div>
 
                     {/* Reset Button */}
-                    <div className="pt-6 border-t border-slate-700 flex justify-end">
+                    <div className="pt-6 border-t border-line flex justify-end">
                       <button 
                         onClick={() => setScanSettings({
                           waitBetweenScans: 30, reQueueInterval: 300, maxQueueSize: 10, batchSize: 15,
                           batchDelay: 2, itemTimeout: 30, antiBanMode: true, notifyOnCompletion: true,
                           notifyOnErrors: true, notifyOnNewItems: true, maxScansPerHour: 20
                         })}
-                        className="bg-slate-700 hover:bg-slate-600 text-white px-6 py-2 rounded-lg font-bold transition text-sm"
+                        className="bg-line hover:bg-line2 text-white px-6 py-2 rounded-lg font-bold transition text-sm"
                       >
                         🔄 Reset to Defaults
                       </button>
@@ -3649,45 +3653,45 @@ const calculateMarketStatus = (prices: number[]) => {
                 </div>
 
                 {/* 2. GENERAL CONFIGURATION (Weights & Badges) */}
-                <div className="bg-slate-800 p-8 rounded-xl border border-slate-700">
+                <div className="bg-panel p-8 rounded-xl border border-line">
                     <h3 className="text-xl font-bold mb-6 flex items-center text-white">⚙️ General Configuration</h3>
                     
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
                         {/* Left Column: Weights */}
                         <div>
-                            <h4 className="text-sm font-bold text-slate-400 uppercase mb-4">Algorithm Weights</h4>
+                            <h4 className="text-sm font-bold text-inksoft uppercase mb-4">Algorithm Weights</h4>
                             <div className="space-y-4">
                                 <div>
-                                    <div className="flex justify-between text-sm mb-1 text-slate-300"><span>Price Importance</span><span className="font-mono text-blue-400">{weightPrice}%</span></div>
-                                    <input type="range" className="w-full h-2 bg-slate-700 rounded-lg accent-blue-500" value={weightPrice} onChange={(e) => setWeightPrice(parseInt(e.target.value))} />
+                                    <div className="flex justify-between text-sm mb-1 text-ink2"><span>Price Importance</span><span className="font-mono text-accent-light">{weightPrice}%</span></div>
+                                    <input type="range" className="w-full h-2 bg-line rounded-lg accent-accent" value={weightPrice} onChange={(e) => setWeightPrice(parseInt(e.target.value))} />
                                 </div>
                                 <div>
-                                    <div className="flex justify-between text-sm mb-1 text-slate-300"><span>Freshness Importance</span><span className="font-mono text-green-400">{weightFreshness}%</span></div>
-                                    <input type="range" className="w-full h-2 bg-slate-700 rounded-lg accent-green-500" value={weightFreshness} onChange={(e) => setWeightFreshness(parseInt(e.target.value))} />
+                                    <div className="flex justify-between text-sm mb-1 text-ink2"><span>Freshness Importance</span><span className="font-mono text-green-400">{weightFreshness}%</span></div>
+                                    <input type="range" className="w-full h-2 bg-line rounded-lg accent-green-500" value={weightFreshness} onChange={(e) => setWeightFreshness(parseInt(e.target.value))} />
                                 </div>
                                 <div>
-                                    <div className="flex justify-between text-sm mb-1 text-slate-300"><span>Demand Importance</span><span className="font-mono text-red-400">{weightDemand}%</span></div>
-                                    <input type="range" className="w-full h-2 bg-slate-700 rounded-lg accent-red-500" value={weightDemand} onChange={(e) => setWeightDemand(parseInt(e.target.value))} />
+                                    <div className="flex justify-between text-sm mb-1 text-ink2"><span>Demand Importance</span><span className="font-mono text-red-400">{weightDemand}%</span></div>
+                                    <input type="range" className="w-full h-2 bg-line rounded-lg accent-red-500" value={weightDemand} onChange={(e) => setWeightDemand(parseInt(e.target.value))} />
                                 </div>
                             </div>
                         </div>
                         
                         {/* Right Column: Badges */}
                         <div>
-                            <h4 className="text-sm font-bold text-slate-400 uppercase mb-4">Badges & Safety</h4>
+                            <h4 className="text-sm font-bold text-inksoft uppercase mb-4">Badges & Safety</h4>
                             <div className="space-y-4">
                                 <div className="flex items-start space-x-3 p-3 bg-red-900/20 rounded-lg border border-red-900/50">
                                     <div className="text-2xl">⚠️</div>
                                     <div>
                                         <div className="font-bold text-red-400 text-sm">Risky Badge</div>
-                                        <div className="text-xs text-slate-400 mt-1">Applied when Seller Trust Score is &lt; 40. Algorithm penalizes score by 50%.</div>
+                                        <div className="text-xs text-inksoft mt-1">Applied when Seller Trust Score is &lt; 40. Algorithm penalizes score by 50%.</div>
                                     </div>
                                 </div>
-                                <div className="flex items-start space-x-3 p-3 bg-blue-900/20 rounded-lg border border-blue-900/50">
+                                <div className="flex items-start space-x-3 p-3 bg-accent-dark/20 rounded-lg border border-accent-dark/50">
                                     <div className="text-2xl">💎</div>
                                     <div>
-                                        <div className="font-bold text-blue-400 text-sm">PRO Badge</div>
-                                        <div className="text-xs text-slate-400 mt-1">Applied when Rating &gt; 4.5 and Reviews &gt; 10. Indicates a highly reliable veteran seller.</div>
+                                        <div className="font-bold text-accent-light text-sm">PRO Badge</div>
+                                        <div className="text-xs text-inksoft mt-1">Applied when Rating &gt; 4.5 and Reviews &gt; 10. Indicates a highly reliable veteran seller.</div>
                                     </div>
                                 </div>
                             </div>
@@ -3696,18 +3700,18 @@ const calculateMarketStatus = (prices: number[]) => {
                 </div>
 
                 {/* 3. SYSTEM ACTIONS FOOTER */}
-                <div className="pt-6 border-t border-slate-700 flex justify-between items-center">
+                <div className="pt-6 border-t border-line flex justify-between items-center">
                    <div>
-                       <h4 className="text-sm font-bold text-slate-400 uppercase mb-2">System Actions</h4>
+                       <h4 className="text-sm font-bold text-inksoft uppercase mb-2">System Actions</h4>
                        <div className="flex gap-4">
-                           <button onClick={() => typeof Notification !== 'undefined' && new Notification("Test", {body: "Notifications are working!"})} className="bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg text-sm font-bold transition">🔔 Test Notification</button>
+                           <button onClick={() => typeof Notification !== 'undefined' && new Notification("Test", {body: "Notifications are working!"})} className="bg-line hover:bg-line2 text-white px-4 py-2 rounded-lg text-sm font-bold transition">🔔 Test Notification</button>
                            <button onClick={() => { localStorage.clear(); window.location.reload(); }} className="bg-red-900/30 hover:bg-red-900/50 text-red-400 border border-red-900/50 px-4 py-2 rounded-lg text-sm font-bold transition">⚠ Factory Reset</button>
                        </div>
                    </div>
                    
                    <button 
                      onClick={() => setShowSettings(false)}
-                     className="px-8 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white shadow-lg font-bold text-sm transition"
+                     className="px-8 py-3 rounded-lg bg-accent hover:bg-accent text-white shadow-lg font-bold text-sm transition"
                    >
                      Save & Close
                    </button>
