@@ -116,15 +116,25 @@ export async function saveSearchTabs(tabs: SearchTab[]): Promise<void> {
   const { error } = await supabase
     .from('search_tabs')
     .upsert(rows, { onConflict: 'user_id,tab_id' });
-  if (error) console.error('saveSearchTabs', error);
+  if (error) { console.error('saveSearchTabs', error); return; }
 
-  // Delete tabs that were removed (not in the current list)
-  const keepIds = tabs.map(t => t.tab_id);
-  await supabase
+  // Delete tabs that were removed (not in the current list). Guarded against ever
+  // running with an empty/failed payload: an empty `keepIds` turns the `.not(...in...)`
+  // filter into a vacuous "not in ()", which PostgREST/Postgres treats as true for
+  // every row — i.e. it would delete ALL of this user's tabs. That's exactly what
+  // happens if tabs ever load back empty on a slow/failed request right after page
+  // load, since the app's local state then falls back to one blank default tab and
+  // this function gets called with just that. The app also never legitimately calls
+  // this with zero tabs (closing the last tab is blocked in the UI), so skipping the
+  // delete step whenever the list is empty is always safe.
+  const keepIds = tabs.map(t => t.tab_id).filter(Boolean);
+  if (keepIds.length === 0) return;
+  const { error: deleteError } = await supabase
     .from('search_tabs')
     .delete()
     .eq('user_id', user.id)
     .not('tab_id', 'in', `(${keepIds.map(id => `'${id}'`).join(',')})`);
+  if (deleteError) console.error('saveSearchTabs delete', deleteError);
 }
 
 // ─── HISTORY ────────────────────────────────────────────────
