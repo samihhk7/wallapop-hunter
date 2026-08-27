@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS vault_items (
 -- ─────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS user_settings (
   user_id          UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  scan_settings    JSONB DEFAULT '{"waitBetweenScans":180,"reQueueInterval":300,"maxQueueSize":10,"batchSize":15,"batchDelay":2,"itemTimeout":30,"antiBanMode":true,"notifyOnCompletion":true,"notifyOnErrors":true,"notifyOnNewItems":true,"maxScansPerHour":20}',
+  scan_settings    JSONB DEFAULT '{"waitBetweenScans":180,"reQueueInterval":300,"maxQueueSize":10,"batchSize":15,"batchDelay":2,"itemTimeout":30,"antiBanMode":true,"notifyOnCompletion":true,"notifyOnErrors":true,"notifyOnNewItems":true,"maxScansPerHour":300}',
   seller_blacklist TEXT[] DEFAULT '{}',
   visited_urls     TEXT[] DEFAULT '{}',
   weight_price     INT DEFAULT 40,

@@ -366,7 +366,7 @@ const handleSort = () => {
     notifyOnCompletion: true,
     notifyOnErrors: true,
     notifyOnNewItems: true,
-    maxScansPerHour: 20
+    maxScansPerHour: 300
   });
 
 
@@ -4682,7 +4682,7 @@ const calculateMarketStatus = (prices: number[]) => {
                             <span className="font-mono text-accent-light">{scanSettings.maxScansPerHour}</span>
                           </div>
                           <input
-                            type="range" min="5" max="60" step="5"
+                            type="range" min="5" max="300" step="5"
                             value={scanSettings.maxScansPerHour}
                             onChange={(e) => setScanSettings({...scanSettings, maxScansPerHour: parseInt(e.target.value)})}
                             className="w-full h-2 bg-line rounded-lg accent-accent"
@@ -4794,7 +4794,7 @@ const calculateMarketStatus = (prices: number[]) => {
                         onClick={() => setScanSettings({
                           waitBetweenScans: 30, reQueueInterval: 300, maxQueueSize: 10, batchSize: 15,
                           batchDelay: 2, itemTimeout: 30, antiBanMode: true, notifyOnCompletion: true,
-                          notifyOnErrors: true, notifyOnNewItems: true, maxScansPerHour: 20
+                          notifyOnErrors: true, notifyOnNewItems: true, maxScansPerHour: 300
                         })}
                         className="bg-line hover:bg-line2 text-white px-6 py-2 rounded-lg font-bold transition text-sm"
                       >
