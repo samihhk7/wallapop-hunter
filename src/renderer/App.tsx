@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import {
   Crosshair, Crown, Settings, X, Menu, Eye, EyeOff, Star, Radar, Loader2, Pause, Plus, LogOut,
+  Zap, Target, Euro, Clock, Search, Trash2, Pin, History, Coffee, ArrowUp, ArrowDown,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import * as db from '../lib/db';
@@ -1763,9 +1764,9 @@ const calculateMarketStatus = (prices: number[]) => {
                                 t.id === activeTabId ? {...t, searchMode: 'newest'} : t
                             ));
                             }} 
-                            className={`flex-1 py-2 rounded transition ${currentSearchTab.searchMode === 'newest' ? 'bg-amber-600 text-white shadow' : 'text-inksoft hover:text-white'}`}
+                            className={`flex-1 py-2 rounded transition flex items-center justify-center gap-1.5 ${currentSearchTab.searchMode === 'newest' ? 'bg-amber-600 text-white shadow' : 'text-inksoft hover:text-white'}`}
                         >
-                            ⚡ Fresh
+                            <Zap size={13} /> Fresh
                         </button>
                     </div>
                 
@@ -1887,7 +1888,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     {/* Insomnia Mode */}
                     <div className={`p-3 rounded-lg border flex items-center justify-between transition ${insomnia ? 'bg-orange-900/20 border-orange-500' : 'bg-line/30 border-line2/50'}`}>
                         <div className="flex items-center gap-2">
-                            <span className="text-lg">☕</span>
+                            <Coffee size={16} className={insomnia ? 'text-orange-400' : 'text-inksoft'} />
                             <label className={`text-sm font-bold ${insomnia ? 'text-orange-400' : 'text-inksoft'}`}>Insomnia Mode</label>
                         </div>
                         <input type="checkbox" checked={insomnia} onChange={(e) => setInsomnia(e.target.checked)} className="w-5 h-5 accent-orange-500" />
@@ -2049,7 +2050,7 @@ const calculateMarketStatus = (prices: number[]) => {
                       : 'bg-gradient-to-r from-accent to-accent-dark text-white'
                   }`}
                 >
-                  {mobileSearching ? '…' : '🔍'}
+                  {mobileSearching ? '…' : <Search size={18} />}
                 </button>
               </div>
 
@@ -2600,12 +2601,12 @@ const calculateMarketStatus = (prices: number[]) => {
 
             {/* 🔥 PASTE THE NEW CLEAR BUTTON HERE 🔥 */}
             {filteredItems.length > 0 && (
-              <button 
+              <button
                 onClick={handleClearResults}
-                className="ml-2 text-[10px] bg-panel hover:bg-red-900/30 text-inkfaint hover:text-red-400 px-3 py-1.5 rounded border border-line hover:border-red-800 transition uppercase font-bold tracking-wider"
+                className="ml-2 text-[10px] bg-panel hover:bg-red-900/30 text-inkfaint hover:text-red-400 px-3 py-1.5 rounded border border-line hover:border-red-800 transition uppercase font-bold tracking-wider flex items-center gap-1"
                 title="Wipe screen blank"
               >
-                🗑️ Clear
+                <Trash2 size={11} /> Clear
               </button>
             )}
           </div>
@@ -2613,9 +2614,9 @@ const calculateMarketStatus = (prices: number[]) => {
           <div className="flex bg-void p-1 rounded-lg border border-line overflow-x-auto max-w-full">
             <button onClick={() => handleViewChange('grid')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'grid' ? 'bg-line text-white' : 'text-inksoft hover:text-white'}`}>Grid</button>
             <button onClick={() => handleViewChange('table')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'table' ? 'bg-line text-white' : 'text-inksoft hover:text-white'}`}>Table</button>
-            <button onClick={() => handleViewChange('fresh')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1 ${activeTab === 'fresh' ? 'bg-amber-600 text-white' : 'text-amber-500 hover:text-white'}`}>Fresh ⚡</button>
-            <button onClick={() => handleViewChange('kanban')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'text-inksoft hover:text-white'}`}>📌 Board</button>
-            <button onClick={() => handleViewChange('history')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'history' ? 'bg-teal-600 text-white' : 'text-inksoft hover:text-white'}`}>📜 History</button>
+            <button onClick={() => handleViewChange('fresh')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1.5 ${activeTab === 'fresh' ? 'bg-amber-600 text-white' : 'text-amber-500 hover:text-white'}`}><Zap size={14} /> Fresh</button>
+            <button onClick={() => handleViewChange('kanban')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1.5 ${activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'text-inksoft hover:text-white'}`}><Pin size={14} /> Board</button>
+            <button onClick={() => handleViewChange('history')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1.5 ${activeTab === 'history' ? 'bg-teal-600 text-white' : 'text-inksoft hover:text-white'}`}><History size={14} /> History</button>
             <button onClick={() => handleViewChange('intel')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'intel' ? 'bg-purple-600 text-white' : 'text-inksoft hover:text-white'}`}>Intel</button>
             <button onClick={() => handleViewChange('visuals')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'visuals' ? 'bg-accent text-white' : 'text-inksoft hover:text-white'}`}>Visuals</button>
           </div>
@@ -2627,7 +2628,7 @@ const calculateMarketStatus = (prices: number[]) => {
 
                 <div className="flex items-center space-x-3 bg-void/50 p-1 rounded-lg border border-line/50 w-full sm:w-auto">
                     <div className="flex items-center px-3 flex-1 sm:flex-initial">
-                        <span className="text-inkfaint mr-2">🔍</span>
+                        <Search size={14} className="text-inkfaint mr-2 flex-shrink-0" />
                         <input
                             placeholder="Filter results..."
                             className="bg-transparent border-none text-sm text-white w-full sm:w-48 focus:outline-none placeholder-inkfaint"
@@ -2646,29 +2647,35 @@ const calculateMarketStatus = (prices: number[]) => {
                     <div className="flex items-center space-x-2">
                         <div className="text-xs font-bold text-inkfaint uppercase tracking-wider">Sort By</div>
                         <div className="flex items-center bg-void border border-line2 rounded-lg overflow-hidden transition hover:border-inkfaint">
-                            <select 
+                            <span className="pl-3 text-inkfaint">
+                                {sortKey === 'hunter_score' ? <Target size={14} /> :
+                                 sortKey === 'price' ? <Euro size={14} /> :
+                                 sortKey === 'time' ? <Clock size={14} /> :
+                                 sortKey === 'views' ? <Eye size={14} /> : <Star size={14} />}
+                            </span>
+                            <select
                                 value={sortKey} 
                                 onChange={(e) => { setSortKey(e.target.value); setSortAsc(false); }} 
                                 className="bg-void text-ink text-sm px-3 py-1.5 outline-none appearance-none cursor-pointer font-medium"
                             >
-                                <option value="hunter_score">🎯 Hunter Score</option>
-                                <option value="price">💰 Price</option>
-                                <option value="time">⏰ Listed Time</option>
-                                <option value="views">👁️ Views</option>
-                                <option value="rating">⭐ Seller Rating</option>
+                                <option value="hunter_score">Hunter Score</option>
+                                <option value="price">Price</option>
+                                <option value="time">Listed Time</option>
+                                <option value="views">Views</option>
+                                <option value="rating">Seller Rating</option>
                             </select>
-                            <button 
+                            <button
                                 onClick={() => setSortAsc(!sortAsc)}
                                 className="px-3 py-1.5 hover:bg-line text-ink2 border-l border-line transition"
                             >
-                                {sortAsc ? '⬆' : '⬇'}
+                                {sortAsc ? <ArrowUp size={14} /> : <ArrowDown size={14} />}
                             </button>
                         </div>
                     </div>
                 )}
                 {activeTab === 'fresh' && (
-                     <div className="flex items-center space-x-2 px-4 py-1 bg-amber-900/20 border border-amber-900/50 rounded text-amber-500 text-xs font-bold uppercase">
-                        <span>⚡ LIVE FEED MODE</span>
+                     <div className="flex items-center gap-1.5 px-4 py-1 bg-amber-900/20 border border-amber-900/50 rounded text-amber-500 text-xs font-bold uppercase">
+                        <Zap size={12} /> Live Feed Mode
                      </div>
                 )}
 
