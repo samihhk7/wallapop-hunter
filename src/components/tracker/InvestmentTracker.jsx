@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import FindDealsTab from './FindDealsTab';
 import StockOverview from './StockOverview';
 import * as XLSX from 'xlsx';
 import * as db from '../../lib/db.ts';
@@ -15,8 +14,6 @@ import {
   Trash2,
   BarChart2,
   Calendar,
-  Moon,
-  Sun,
   Package,
   Calculator,
   Tag
@@ -26,7 +23,7 @@ import Dashboard from './Dashboard';
 const initialSampleData = [];
 const sampleQuarters = [`${new Date().getFullYear()}-Q${Math.ceil((new Date().getMonth() + 1) / 3)}`];
 
-export default function InvestmentTracker({ darkMode = false, onBack = null }) {
+export default function InvestmentTracker({ darkMode = false, onBack = null, pendingItem = null, onConsumePendingItem = null, onViewHistory = null }) {
 
   // Create a ref for sample data that can be updated
   const [sampleInvestmentData, setSampleInvestmentData] = useState(initialSampleData);
@@ -56,9 +53,45 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
       expectedResellPrice: '',
       status: 'Pending', // Default status
       date: cetDate, // Default to today in DD-MM-YYYY format using CET timezone
-      units: 1 // Default to 1 unit
+      units: 1, // Default to 1 unit
+      // Hunter context, only populated when this form was pre-filled via "Send to Empire"
+      wallapopUrl: '',
+      image: '',
+      hunterScore: null,
+      sellerRating: null,
+      sellerReviews: null,
+      views: null,
+      likes: null,
     };
   });
+
+  // "Send to Empire" bridge: Hunter hands over a scored item, we prefill the Add
+  // form with it and jump straight there — replaces Empire's old built-in scraper.
+  useEffect(() => {
+    if (!pendingItem) return;
+    const now = new Date();
+    const options = { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric' };
+    const cetDate = new Intl.DateTimeFormat('es-ES', options).format(now).replace(/\//g, '-');
+    setNewItem(prev => ({
+      ...prev,
+      description: pendingItem.description || '',
+      purchasePrice: pendingItem.price != null ? String(pendingItem.price) : '',
+      partsPrice: '',
+      expectedResellPrice: '',
+      status: 'Pending',
+      date: cetDate,
+      units: 1,
+      wallapopUrl: pendingItem.url || '',
+      image: pendingItem.image || '',
+      hunterScore: pendingItem.hunterScore ?? null,
+      sellerRating: pendingItem.sellerRating ?? null,
+      sellerReviews: pendingItem.sellerReviews ?? null,
+      views: pendingItem.views ?? null,
+      likes: pendingItem.likes ?? null,
+    }));
+    setActiveTab('add');
+    if (onConsumePendingItem) onConsumePendingItem();
+  }, [pendingItem]);
 
   // State for lot management
   const [showLotManagement, setShowLotManagement] = useState(false);
@@ -70,29 +103,15 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
     autoCalculate: true
   });
 
-  // State for deal finder
-  const [marketplace, setMarketplace] = useState('wallapop');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [foundDeals, setFoundDeals] = useState([]);
-  const [isSearching, setIsSearching] = useState(false);
-
   // State for year-quarter management
   const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
 
-  // Dark mode toggle function
-  const toggleDarkMode = () => {
-    setDarkMode(prev => {
-      const newMode = !prev;
-      localStorage.setItem('darkMode', JSON.stringify(newMode));
-      return newMode;
-    });
-  };
 
   // Apply dark mode to document body
   useEffect(() => {
     if (darkMode) {
       document.body.classList.add('dark');
-      document.body.style.backgroundColor = '#1f2937';
+      document.body.style.backgroundColor = '#1f212b';
     } else {
       document.body.classList.remove('dark');
       document.body.style.backgroundColor = '#f3f4f6';
@@ -837,6 +856,14 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
         resellPrice: resellPrice,
         profit: profitPerUnit,
         status: newItem.status,
+        // Carried over when this came from Hunter's "Send to Empire" — otherwise blank
+        wallapopUrl: newItem.wallapopUrl || undefined,
+        image: newItem.image || undefined,
+        hunterScore: newItem.hunterScore ?? undefined,
+        sellerRating: newItem.sellerRating ?? undefined,
+        sellerReviews: newItem.sellerReviews ?? undefined,
+        views: newItem.views ?? undefined,
+        likes: newItem.likes ?? undefined,
         ...lotInfo
       };
       newInvestments.push(newInvestment);
@@ -857,7 +884,14 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
       expectedResellPrice: '',
       status: 'Pending',
       date: cetDate,
-      units: 1
+      units: 1,
+      wallapopUrl: '',
+      image: '',
+      hunterScore: null,
+      sellerRating: null,
+      sellerReviews: null,
+      views: null,
+      likes: null,
     });
 
     // Reset lot details
@@ -965,33 +999,22 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
   // Main render
   return (
-    <div className={`w-full max-w-screen-2xl mx-auto p-4 space-y-6 transition-colors duration-200 ${darkMode ? 'bg-gray-900' : ''}`}>
+    <div className={`w-full max-w-screen-2xl mx-auto p-4 space-y-6 transition-colors duration-200 ${darkMode ? 'bg-void' : ''}`}>
       {/* Main Header */}
-      <div className={`p-4 rounded-lg shadow mb-6 transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
+      <div className={`p-4 rounded-lg shadow mb-6 transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
         <div className="flex justify-between items-center">
           <div>
             <div className="flex items-center gap-3">
               {onBack && (
-                <button onClick={onBack} className="text-sm text-gray-400 hover:text-white transition">← Hunt</button>
+                <button onClick={onBack} className="text-sm text-inkfaint hover:text-white transition">← Hunt</button>
               )}
-              <h1 className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>Investment Tracker</h1>
+              <h1 className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>Empire</h1>
             </div>
           </div>
           <div className="flex items-center space-x-3">
             <button
-              onClick={toggleDarkMode}
-              className={`inline-flex items-center px-3 py-2 border rounded-md shadow-sm text-sm font-medium transition-colors duration-200 ${darkMode
-                  ? 'border-gray-600 text-gray-300 bg-gray-700 hover:bg-gray-600'
-                  : 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
-                }`}
-              title={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            >
-              {darkMode ? <Sun className="h-4 w-4 mr-2" /> : <Moon className="h-4 w-4 mr-2" />}
-              {darkMode ? 'Light' : 'Dark'}
-            </button>
-            <button
               onClick={toggleDashboard}
-              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 transition-colors duration-200"
+              className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-accent hover:bg-accent-dark transition-colors duration-200"
             >
               <BarChart2 className="h-4 w-4 mr-2" />
               Analytics Dashboard
@@ -1001,7 +1024,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
         <div className="mt-4 flex flex-wrap gap-4">
           <div className="flex-grow">
-            <label htmlFor="file-upload" className={`block text-sm font-medium mb-1 transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>
+            <label htmlFor="file-upload" className={`block text-sm font-medium mb-1 transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>
               Upload your INVESTMENTS.xlsx file:
             </label>
             <input
@@ -1013,10 +1036,10 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                         file:mr-4 file:py-2 file:px-4
                         file:rounded-md file:border-0
                         file:text-sm file:font-medium
-                        file:bg-blue-50 file:text-blue-700
-                        hover:file:bg-blue-100 ${darkMode
-                  ? 'text-gray-300 file:bg-blue-900 file:text-blue-300 hover:file:bg-blue-800'
-                  : 'text-gray-500'
+                        file:bg-accent/10 file:text-accent-light
+                        hover:file:bg-accent/15 ${darkMode
+                  ? 'text-ink2 file:bg-accent-dark file:text-accent-light hover:file:bg-accent'
+                  : 'text-inkfaint'
                 }`}
             />
           </div>
@@ -1034,7 +1057,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
         {/* Data status */}
         {investments.length > 0 && (
-          <div className={`mt-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-600'}`}>
+          <div className={`mt-4 text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inksoft'}`}>
             <p>Data loaded: {investments.length} investments across {quarters.length} quarters</p>
             <p>Total value: €{calculateTotalSummary().totalInvested.toFixed(2)} invested,
               €{calculateTotalSummary().totalValue.toFixed(2)} expected value,
@@ -1046,19 +1069,18 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
       </div>
 
       {/* Tabs */}
-      <div className={`border-b mb-4 transition-colors duration-200 ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+      <div className={`border-b mb-4 transition-colors duration-200 ${darkMode ? 'border-line' : 'border-line'}`}>
         <div className="flex flex-wrap -mb-px">
           {[
             { id: 'dashboard', label: 'Dashboard' },
             { id: 'add', label: 'Add New Investment' },
-            { id: 'deals', label: 'Find Deals' },
             { id: 'stock', label: 'Stock Overview' }
           ].map(tab => (
             <button
               key={tab.id}
               className={`mr-2 py-2 px-4 font-medium transition-colors duration-200 ${activeTab === tab.id
-                  ? `border-b-2 border-blue-500 ${darkMode ? 'text-blue-400' : 'text-blue-600'}`
-                  : `${darkMode ? 'text-gray-400 hover:text-gray-300' : 'text-gray-500 hover:text-gray-700'}`
+                  ? `border-b-2 border-accent ${darkMode ? 'text-accent-light' : 'text-accent-light'}`
+                  : `${darkMode ? 'text-inkfaint hover:text-white' : 'text-inkfaint hover:text-white'}`
                 }`}
               onClick={() => setActiveTab(tab.id)}
             >
@@ -1072,23 +1094,23 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
       {activeTab === 'dashboard' && (
         <div className="space-y-4">
           {isLoading ? (
-            <div className={`flex items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
-              <RefreshCw className={`animate-spin h-8 w-8 mr-2 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`} />
-              <span className={darkMode ? 'text-gray-300' : 'text-gray-700'}>Loading investment data...</span>
+            <div className={`flex items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
+              <RefreshCw className={`animate-spin h-8 w-8 mr-2 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`} />
+              <span className={darkMode ? 'text-ink2' : 'text-ink2'}>Loading investment data...</span>
             </div>
           ) : error ? (
-            <div className={`flex items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800 text-red-400' : 'bg-white text-red-500'}`}>
+            <div className={`flex items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel text-red-400' : 'bg-white text-red-500'}`}>
               <AlertCircle className="h-8 w-8 mr-2" />
               <span>{error}</span>
             </div>
           ) : investments.length === 0 ? (
-            <div className={`flex flex-col items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
-              <p className={`mb-4 transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+            <div className={`flex flex-col items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
+              <p className={`mb-4 transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                 No investment data loaded. Please upload your INVESTMENTS.xlsx file to get started or add investments manually.
               </p>
               <button
                 onClick={() => setActiveTab('add')}
-                className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 transition-colors duration-200"
+                className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-accent hover:bg-accent-dark transition-colors duration-200"
               >
                 <PlusCircle className="h-4 w-4 mr-2" />
                 Add First Investment
@@ -1097,16 +1119,16 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
           ) : (
             <>
               {/* Quarter selector and export */}
-              <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
+              <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="flex flex-wrap items-center gap-4">
                     <div>
-                      <label htmlFor="quarter-select" className={`block text-sm font-medium mb-1 transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>Select Quarter:</label>
+                      <label htmlFor="quarter-select" className={`block text-sm font-medium mb-1 transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>Select Quarter:</label>
                       <select
                         id="quarter-select"
                         className={`border rounded-md p-2 transition-colors duration-200 ${darkMode
-                            ? 'bg-gray-700 border-gray-600 text-gray-200'
-                            : 'bg-white border-gray-300 text-gray-900'
+                            ? 'bg-line border-line2 text-ink2'
+                            : 'bg-white border-line2 text-ink'
                           }`}
                         value={selectedQuarter}
                         onChange={(e) => setSelectedQuarter(e.target.value)}
@@ -1121,14 +1143,14 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                     </div>
 
                     <div>
-                      <label htmlFor="year-input" className={`block text-sm font-medium mb-1 transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>Year for New Quarter:</label>
+                      <label htmlFor="year-input" className={`block text-sm font-medium mb-1 transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>Year for New Quarter:</label>
                       <div className="flex items-center space-x-2">
                         <input
                           id="year-input"
                           type="number"
                           className={`border rounded-md p-2 w-24 transition-colors duration-200 ${darkMode
-                              ? 'bg-gray-700 border-gray-600 text-gray-200'
-                              : 'bg-white border-gray-300 text-gray-900'
+                              ? 'bg-line border-line2 text-ink2'
+                              : 'bg-white border-line2 text-ink'
                             }`}
                           value={currentYear}
                           onChange={(e) => setCurrentYear(parseInt(e.target.value))}
@@ -1137,7 +1159,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                         />
                         <button
                           onClick={addNewQuarter}
-                          className="inline-flex items-center px-3 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 transition-colors duration-200"
+                          className="inline-flex items-center px-3 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-accent hover:bg-accent-dark transition-colors duration-200"
                         >
                           <PlusCircle className="h-4 w-4 mr-1" />
                           Add Q
@@ -1158,10 +1180,10 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
               {/* Quarter details and date range */}
               {selectedQuarter && (
-                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
-                  <h2 className={`text-lg font-medium transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>{selectedQuarter}</h2>
+                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
+                  <h2 className={`text-lg font-medium transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>{selectedQuarter}</h2>
                   {getQuarterDateRange(selectedQuarter).start && (
-                    <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                    <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                       {getQuarterDateRange(selectedQuarter).start} - {getQuarterDateRange(selectedQuarter).end}, {getQuarterDateRange(selectedQuarter).year}
                     </p>
                   )}
@@ -1193,12 +1215,12 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                       subtitle: `Units sold (${calculateQuarterSummary(selectedQuarter).soldItems} / ${calculateQuarterSummary(selectedQuarter).totalItems} items)`
                     }
                   ].map((card, index) => (
-                    <div key={index} className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
-                      <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{card.title}</h3>
-                      <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
+                    <div key={index} className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
+                      <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{card.title}</h3>
+                      <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>
                         {card.value}
                       </div>
-                      <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                      <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                         {card.subtitle}
                       </p>
                     </div>
@@ -1207,19 +1229,19 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
               )}
 
               {/* Investments table */}
-              <div className={`rounded-lg shadow overflow-x-auto transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
+              <div className={`rounded-lg shadow overflow-x-auto transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
                 <table className="w-full divide-y table-fixed">
-                  <thead className={`transition-colors duration-200 ${darkMode ? 'bg-gray-700' : 'bg-gray-50'}`}>
+                  <thead className={`transition-colors duration-200 ${darkMode ? 'bg-line' : 'bg-panel'}`}>
                     <tr>
                       {['Item', 'Date', 'Units', 'Purchase Price', 'Parts Price', 'Expected Resell', 'Profit', 'Status', 'Lot Info', 'Actions'].map((header, index) => (
-                        <th key={index} className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                        <th key={index} className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                           } ${index === 0 ? 'w-1/5' : index === 8 ? 'w-[12%]' : 'w-[8%]'}`}>
                           {header}
                         </th>
                       ))}
                     </tr>
                   </thead>
-                  <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-gray-800 divide-gray-700' : 'bg-white divide-gray-200'}`}>
+                  <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-panel divide-line' : 'bg-white divide-line'}`}>
                     {investments
                       .filter(item => item.quarter === selectedQuarter)
                       .map((item, index) => (
@@ -1230,26 +1252,26 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                             : ''
                             }`}
                         >
-                          <td className={`px-6 py-4 text-sm font-medium break-words transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                          <td className={`px-6 py-4 text-sm font-medium break-words transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                             {item.description}
                             {item.lotName && (
-                              <div className="text-xs mt-1 text-blue-600">
+                              <div className="text-xs mt-1 text-accent-light">
                                 <Package className="h-3 w-3 inline mr-1" />
                                 {item.lotName}
                               </div>
                             )}
                           </td>
-                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                             {formatDisplayDate(item.date)}
                           </td>
-                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                             {item.units || 1}
                           </td>
-                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>€{parseFloat(item.purchasePrice || 0).toFixed(2)}</td>
-                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>€{parseFloat(item.purchasePrice || 0).toFixed(2)}</td>
+                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                             {item.parts ? `€${parseFloat(item.parts).toFixed(2)}` : '-'}
                           </td>
-                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>€{parseFloat(item.resellPrice || 0).toFixed(2)}</td>
+                          <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>€{parseFloat(item.resellPrice || 0).toFixed(2)}</td>
                           <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${parseFloat(item.profit || 0) > 0
                             ? (darkMode ? 'text-green-400' : 'text-green-600')
                             : (darkMode ? 'text-red-400' : 'text-red-600')
@@ -1258,17 +1280,17 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm">
                             <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${item.status && item.status.toUpperCase() === 'SOLD'
-                              ? 'bg-green-200 text-green-800 font-bold border border-green-400'
+                              ? 'bg-green-900/40 text-green-400 font-bold border border-green-700/50'
                               : item.status && item.status.toUpperCase() === 'MISSING'
-                                ? 'bg-yellow-100 text-yellow-800'
+                                ? 'bg-yellow-900/40 text-yellow-400 border border-yellow-700/50'
                                 : item.status && item.status.toUpperCase() === 'BEING REPAIRED'
-                                  ? 'bg-orange-100 text-orange-800'
-                                  : 'bg-blue-100 text-blue-800'
+                                  ? 'bg-orange-900/40 text-orange-400 border border-orange-700/50'
+                                  : 'bg-accent/15 text-accent-light'
                               }`}>
                               {item.status || 'Pending'}
                             </span>
                           </td>
-                          <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                          <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                             {item.lotId ? (
                               <div className="space-y-1">
                                 <div className="flex items-center">
@@ -1294,7 +1316,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                                 item.status.toUpperCase() !== 'SOLD' && (
                                   <button
                                     onClick={() => markAsSold(index)}
-                                    className="inline-flex items-center px-2 py-1 border border-transparent text-xs leading-4 font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 transition-colors duration-200"
+                                    className="inline-flex items-center px-2 py-1 border border-transparent text-xs leading-4 font-medium rounded-md text-white bg-accent hover:bg-accent-dark transition-colors duration-200"
                                   >
                                     <Check className="h-3 w-3 mr-1" />
                                     <span>Sold</span>
@@ -1314,7 +1336,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
                     {investments.filter(item => item.quarter === selectedQuarter).length === 0 && (
                       <tr>
-                        <td colSpan={10} className={`px-6 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                        <td colSpan={10} className={`px-6 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                           No investments found for this quarter
                         </td>
                       </tr>
@@ -1329,16 +1351,26 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
       {/* Add New Investment Tab */}
       {activeTab === 'add' && (
-        <div className={`p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
-          <h2 className={`text-xl font-bold mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>Add New Investment</h2>
+        <div className={`p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
+          <h2 className={`text-xl font-bold mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>Add New Investment</h2>
+          {newItem.hunterScore != null && (
+            <div className="flex items-center gap-3 mb-4 p-3 rounded-lg bg-accent/10 border border-accent/30">
+              {newItem.image && <img src={newItem.image} className="w-10 h-10 rounded object-cover flex-shrink-0" />}
+              <div className="text-xs text-ink2">
+                <span className="font-bold text-accent-light">🎯 From Hunter</span> — scored {newItem.hunterScore}
+                {newItem.sellerRating != null && <> · seller {newItem.sellerRating}★ ({newItem.sellerReviews ?? 0})</>}
+                {(newItem.views != null || newItem.likes != null) && <> · 👁️ {newItem.views ?? 0} ❤️ {newItem.likes ?? 0}</>}
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-2">
-              <label htmlFor="description" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>Item Description</label>
+              <label htmlFor="description" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>Item Description</label>
               <input
                 id="description"
                 className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
                   }`}
                 placeholder="MacBook Pro 2021, M1 Pro, 512GB"
                 value={newItem.description}
@@ -1347,14 +1379,14 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="purchase-date" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>Purchase Date (DD-MM-YYYY)</label>
+              <label htmlFor="purchase-date" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>Purchase Date (DD-MM-YYYY)</label>
               <div className="flex gap-2">
                 <input
                   id="purchase-date"
                   type="text"
                   className={`border p-2 flex-grow rounded-md transition-colors duration-200 ${darkMode
-                      ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                      : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                      ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                      : 'bg-white border-line2 text-ink placeholder-inkfaint'
                     }`}
                   placeholder="DD-MM-YYYY"
                   value={newItem.date}
@@ -1363,8 +1395,8 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                 <button
                   onClick={setTodayDate}
                   className={`inline-flex items-center px-3 py-2 border text-sm leading-4 font-medium rounded-md transition-colors duration-200 ${darkMode
-                      ? 'border-gray-600 text-gray-300 bg-gray-700 hover:bg-gray-600'
-                      : 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
+                      ? 'border-line2 text-ink2 bg-line hover:bg-line2'
+                      : 'border-line2 text-ink2 bg-white hover:bg-line'
                     }`}
                   title="Set to Today"
                 >
@@ -1376,36 +1408,36 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="units" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>Units</label>
+              <label htmlFor="units" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>Units</label>
               <input
                 id="units"
                 type="number"
                 min="1"
                 className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
                   }`}
                 placeholder="1"
                 value={newItem.units}
                 onChange={(e) => setNewItem({ ...newItem, units: Math.max(1, parseInt(e.target.value) || 1) })}
               />
-              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                 {parseInt(newItem.units) > 1 ? 'Multiple units - Lot management will be enabled' : 'Single unit purchase'}
               </p>
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="purchasePrice" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>
+              <label htmlFor="purchasePrice" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>
                 Purchase Price per Unit (€)
-                {showLotManagement && lotDetails.autoCalculate && <span className="text-xs text-blue-600 ml-1">(Auto-calculated)</span>}
+                {showLotManagement && lotDetails.autoCalculate && <span className="text-xs text-accent-light ml-1">(Auto-calculated)</span>}
               </label>
               <input
                 id="purchasePrice"
                 type="number"
                 className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
-                  } ${showLotManagement && lotDetails.autoCalculate ? 'bg-blue-50' : ''}`}
+                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
+                  } ${showLotManagement && lotDetails.autoCalculate ? 'bg-accent/10' : ''}`}
                 placeholder="500"
                 value={newItem.purchasePrice}
                 onChange={(e) => setNewItem({ ...newItem, purchasePrice: e.target.value })}
@@ -1414,29 +1446,29 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="partsPrice" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>Parts Price per Unit (€)</label>
+              <label htmlFor="partsPrice" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>Parts Price per Unit (€)</label>
               <input
                 id="partsPrice"
                 type="number"
                 className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
                   }`}
                 placeholder="50"
                 value={newItem.partsPrice}
                 onChange={(e) => setNewItem({ ...newItem, partsPrice: e.target.value })}
               />
-              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Cost of additional parts needed for repair/completion</p>
+              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>Cost of additional parts needed for repair/completion</p>
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="expectedResellPrice" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>Expected Resell Price per Unit (€)</label>
+              <label htmlFor="expectedResellPrice" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>Expected Resell Price per Unit (€)</label>
               <input
                 id="expectedResellPrice"
                 type="number"
                 className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
                   }`}
                 placeholder="700"
                 value={newItem.expectedResellPrice}
@@ -1445,12 +1477,12 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
             </div>
 
             <div className="space-y-2">
-              <label htmlFor="status" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'}`}>Status</label>
+              <label htmlFor="status" className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'}`}>Status</label>
               <select
                 id="status"
                 className={`border rounded-md p-2 w-full transition-colors duration-200 ${darkMode
-                    ? 'bg-gray-700 border-gray-600 text-gray-200'
-                    : 'bg-white border-gray-300 text-gray-900'
+                    ? 'bg-line border-line2 text-ink2'
+                    : 'bg-white border-line2 text-ink'
                   }`}
                 value={newItem.status}
                 onChange={(e) => setNewItem({ ...newItem, status: e.target.value })}
@@ -1467,10 +1499,10 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
           {/* Lot Management Section */}
           {showLotManagement && (
             <div className={`mt-6 p-4 border rounded-lg transition-colors duration-200 ${darkMode
-                ? 'border-blue-600 bg-blue-900/10'
-                : 'border-blue-300 bg-blue-50'
+                ? 'border-accent bg-accent-dark/10'
+                : 'border-accent-light bg-accent/10'
               }`}>
-              <h3 className={`text-lg font-medium mb-4 flex items-center transition-colors duration-200 ${darkMode ? 'text-blue-400' : 'text-blue-800'
+              <h3 className={`text-lg font-medium mb-4 flex items-center transition-colors duration-200 ${darkMode ? 'text-accent-light' : 'text-accent-light'
                 }`}>
                 <Package className="h-5 w-5 mr-2" />
                 Lot Management
@@ -1479,13 +1511,13 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <label className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'
+                  <label className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'
                     }`}>Lot Name *</label>
                   <input
                     type="text"
                     className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                        ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                        : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                        ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                        : 'bg-white border-line2 text-ink placeholder-inkfaint'
                       }`}
                     placeholder="e.g., MacBook Pro Batch #1"
                     value={lotDetails.lotName}
@@ -1494,13 +1526,13 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                 </div>
 
                 <div className="space-y-2">
-                  <label className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'
+                  <label className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'
                     }`}>Vendor (Optional)</label>
                   <input
                     type="text"
                     className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                        ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                        : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                        ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                        : 'bg-white border-line2 text-ink placeholder-inkfaint'
                       }`}
                     placeholder="e.g., TechSupplier Ltd"
                     value={lotDetails.vendor}
@@ -1509,13 +1541,13 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                 </div>
 
                 <div className="space-y-2">
-                  <label className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'
+                  <label className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'
                     }`}>Lot Date</label>
                   <input
                     type="text"
                     className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                        ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                        : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                        ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                        : 'bg-white border-line2 text-ink placeholder-inkfaint'
                       }`}
                     placeholder="DD-MM-YYYY"
                     value={lotDetails.lotDate}
@@ -1524,16 +1556,16 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                 </div>
 
                 <div className="space-y-2">
-                  <label className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'
+                  <label className={`block text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'
                     }`}>
                     Total Amount Paid (€)
-                    {lotDetails.autoCalculate && <span className="text-xs text-blue-600 ml-1">(for auto-calc)</span>}
+                    {lotDetails.autoCalculate && <span className="text-xs text-accent-light ml-1">(for auto-calc)</span>}
                   </label>
                   <input
                     type="number"
                     className={`border p-2 w-full rounded-md transition-colors duration-200 ${darkMode
-                        ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                        : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                        ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                        : 'bg-white border-line2 text-ink placeholder-inkfaint'
                       }`}
                     placeholder="3000"
                     value={lotDetails.totalAmount}
@@ -1543,7 +1575,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
               </div>
 
               <div className="mt-4">
-                <label className={`flex items-center transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-700'
+                <label className={`flex items-center transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink2'
                   }`}>
                   <input
                     type="checkbox"
@@ -1571,19 +1603,19 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
           {/* Expected profit calculation */}
           {(newItem.purchasePrice || newItem.partsPrice) && newItem.expectedResellPrice && (
-            <div className={`mt-4 p-4 rounded-md space-y-2 transition-colors duration-200 ${darkMode ? 'bg-gray-700' : 'bg-gray-50'}`}>
+            <div className={`mt-4 p-4 rounded-md space-y-2 transition-colors duration-200 ${darkMode ? 'bg-line' : 'bg-panel'}`}>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Purchase Price (per unit): <span className="font-medium">€{parseFloat(newItem.purchasePrice || 0).toFixed(2)}</span></p>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Parts Price (per unit): <span className="font-medium">€{parseFloat(newItem.partsPrice || 0).toFixed(2)}</span></p>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Total Cost (per unit): <span className="font-medium">€{(parseFloat(newItem.purchasePrice || 0) + parseFloat(newItem.partsPrice || 0)).toFixed(2)}</span></p>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Units: <span className="font-medium">{newItem.units || 1}</span></p>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Total Investment: <span className="font-medium">€{((parseFloat(newItem.purchasePrice || 0) + parseFloat(newItem.partsPrice || 0)) * (newItem.units || 1)).toFixed(2)}</span></p>
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Purchase Price (per unit): <span className="font-medium">€{parseFloat(newItem.purchasePrice || 0).toFixed(2)}</span></p>
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Parts Price (per unit): <span className="font-medium">€{parseFloat(newItem.partsPrice || 0).toFixed(2)}</span></p>
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Total Cost (per unit): <span className="font-medium">€{(parseFloat(newItem.purchasePrice || 0) + parseFloat(newItem.partsPrice || 0)).toFixed(2)}</span></p>
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Units: <span className="font-medium">{newItem.units || 1}</span></p>
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Total Investment: <span className="font-medium">€{((parseFloat(newItem.purchasePrice || 0) + parseFloat(newItem.partsPrice || 0)) * (newItem.units || 1)).toFixed(2)}</span></p>
                 </div>
                 <div>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Expected Resell Price (per unit): <span className="font-medium">€{parseFloat(newItem.expectedResellPrice || 0).toFixed(2)}</span></p>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Total Resell Value: <span className="font-medium">€{(parseFloat(newItem.expectedResellPrice || 0) * (newItem.units || 1)).toFixed(2)}</span></p>
-                  <p className={`font-medium mt-2 transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-800'}`}>Expected Profit (per unit):
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Expected Resell Price (per unit): <span className="font-medium">€{parseFloat(newItem.expectedResellPrice || 0).toFixed(2)}</span></p>
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Total Resell Value: <span className="font-medium">€{(parseFloat(newItem.expectedResellPrice || 0) * (newItem.units || 1)).toFixed(2)}</span></p>
+                  <p className={`font-medium mt-2 transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>Expected Profit (per unit):
                     <span className={`ml-2 ${parseFloat(newItem.expectedResellPrice) - parseFloat(newItem.purchasePrice || 0) - parseFloat(newItem.partsPrice || 0) > 0
                       ? 'text-green-600'
                       : 'text-red-600'
@@ -1591,7 +1623,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                       €{(parseFloat(newItem.expectedResellPrice) - parseFloat(newItem.purchasePrice || 0) - parseFloat(newItem.partsPrice || 0)).toFixed(2)}
                     </span>
                   </p>
-                  <p className={`font-medium transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-800'}`}>Total Expected Profit:
+                  <p className={`font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>Total Expected Profit:
                     <span className={`ml-2 ${parseFloat(newItem.expectedResellPrice) - parseFloat(newItem.purchasePrice || 0) - parseFloat(newItem.partsPrice || 0) > 0
                       ? 'text-green-600'
                       : 'text-red-600'
@@ -1602,11 +1634,11 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
                 </div>
               </div>
               {newItem.date && (
-                <div className={`pt-2 border-t mt-2 transition-colors duration-200 ${darkMode ? 'border-gray-600' : 'border-gray-200'}`}>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Selected Date: <span className="font-medium">{formatDisplayDate(newItem.date)}</span></p>
-                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>Assigned Quarter: <span className="font-medium">{getQuarterFromDate(newItem.date) || 'Unknown'}</span></p>
+                <div className={`pt-2 border-t mt-2 transition-colors duration-200 ${darkMode ? 'border-line2' : 'border-line'}`}>
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Selected Date: <span className="font-medium">{formatDisplayDate(newItem.date)}</span></p>
+                  <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inksoft'}`}>Assigned Quarter: <span className="font-medium">{getQuarterFromDate(newItem.date) || 'Unknown'}</span></p>
                   {showLotManagement && (
-                    <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-blue-400' : 'text-blue-600'}`}>
+                    <p className={`text-sm transition-colors duration-200 ${darkMode ? 'text-accent-light' : 'text-accent-light'}`}>
                       Will create {newItem.units} individual entries with lot tracking
                     </p>
                   )}
@@ -1617,38 +1649,12 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
 
           <button
             onClick={handleAddItem}
-            className="mt-6 inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-blue-600 hover:bg-blue-700 transition-colors duration-200"
+            className="mt-6 inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md shadow-sm text-white bg-accent hover:bg-accent-dark transition-colors duration-200"
           >
             <PlusCircle className="h-4 w-4 mr-2" />
             Add {showLotManagement ? `Lot (${newItem.units} items)` : 'Item'}
           </button>
         </div>
-      )}
-
-      {/* Find Deals Tab */}
-      {activeTab === 'deals' && (
-        <FindDealsTab
-          onAddInvestment={(investmentData) => {
-            let dateToUse = investmentData.date;
-            if (!dateToUse) {
-              const now = new Date();
-              const options = { timeZone: 'Europe/Paris', day: '2-digit', month: '2-digit', year: 'numeric' };
-              dateToUse = new Intl.DateTimeFormat('es-ES', options).format(now).replace(/\//g, '-');
-            }
-
-            setNewItem({
-              description: investmentData.description,
-              purchasePrice: investmentData.purchasePrice,
-              partsPrice: investmentData.partsPrice || '',
-              expectedResellPrice: investmentData.expectedResellPrice || '',
-              status: investmentData.status || 'Pending',
-              date: dateToUse,
-              units: investmentData.units || 1
-            });
-            setActiveTab('add');
-          }}
-          darkMode={darkMode}
-        />
       )}
 
       {/* Stock Overview Tab */}
@@ -1657,6 +1663,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null }) {
           investments={investments}
           onUpdateInvestment={updateInvestment}
           darkMode={darkMode}
+          onViewHistory={onViewHistory}
         />
       )}
 

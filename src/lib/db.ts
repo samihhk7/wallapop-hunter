@@ -40,6 +40,13 @@ export interface WatchlistItem {
   added_at: number;
   note?: string;
   tag?: string;
+  // Snapshot of Hunter's scored data at the moment this was pinned — carried
+  // through to the Vault record if this item is later moved to "Bought".
+  hunter_score?: number;
+  seller_rating?: number;
+  seller_reviews?: number;
+  views?: number;
+  likes?: number;
 }
 
 export interface ScanLog {
@@ -195,6 +202,11 @@ export async function loadWatchlist(): Promise<WatchlistItem[]> {
     added_at: row.added_at,
     note: row.note || '',
     tag: row.tag || '',
+    hunter_score: row.hunter_score ?? undefined,
+    seller_rating: row.seller_rating ?? undefined,
+    seller_reviews: row.seller_reviews ?? undefined,
+    views: row.views ?? undefined,
+    likes: row.likes ?? undefined,
   }));
 }
 
@@ -268,6 +280,14 @@ export async function loadVaultItems(): Promise<any[]> {
     status: row.status,
     wallapopUrl: row.wallapop_url,
     notes: row.notes,
+    // Hunter context captured at the moment this was bought — carried through so
+    // the Vault record remembers *why* it looked like a good buy, not just the price.
+    image: row.image || '',
+    hunterScore: row.hunter_score ?? null,
+    sellerRating: row.seller_rating ?? null,
+    sellerReviews: row.seller_reviews ?? null,
+    views: row.views ?? null,
+    likes: row.likes ?? null,
   }));
 }
 
@@ -286,6 +306,12 @@ export async function addVaultItem(item: any): Promise<{ success: boolean }> {
     date: new Date().toLocaleDateString('es-ES'),
     quarter: `${new Date().getFullYear()}-Q${Math.ceil((new Date().getMonth() + 1) / 3)}`,
     units: 1,
+    image: item.image || null,
+    hunter_score: item.hunterScore ?? null,
+    seller_rating: item.sellerRating ?? null,
+    seller_reviews: item.sellerReviews ?? null,
+    views: item.views ?? null,
+    likes: item.likes ?? null,
   });
   return { success: !error };
 }
@@ -308,6 +334,12 @@ export async function saveVaultItems(items: any[]): Promise<void> {
     status: item.status || 'Pending',
     wallapop_url: item.wallapopUrl || item.url || null,
     notes: item.notes || null,
+    image: item.image || null,
+    hunter_score: item.hunterScore ?? null,
+    seller_rating: item.sellerRating ?? null,
+    seller_reviews: item.sellerReviews ?? null,
+    views: item.views ?? null,
+    likes: item.likes ?? null,
     updated_at: new Date().toISOString(),
   });
 

@@ -75,7 +75,7 @@ const formatDisplayDate = (dateStr) => {
     }
 };
 
-const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) => {
+const StockOverview = ({ investments, onUpdateInvestment, darkMode = false, onViewHistory = null }) => {
     const [editingItem, setEditingItem] = useState(null);
     const [editForm, setEditForm] = useState({});
 
@@ -194,80 +194,80 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
         <div className="space-y-6">
             {/* Summary Cards for Stock */}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
+                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
                     <div className="flex items-center">
-                        <div className="rounded-full bg-blue-100 p-3 mr-4">
-                            <Package className="h-6 w-6 text-blue-600" />
+                        <div className="rounded-full bg-accent/15 p-3 mr-4">
+                            <Package className="h-6 w-6 text-accent-light" />
                         </div>
                         <div>
-                            <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Current Inventory</h3>
-                            <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>{unsoldItems.length} items</div>
-                            <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{inventoryUnits} units</p>
+                            <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>Current Inventory</h3>
+                            <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>{unsoldItems.length} items</div>
+                            <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{inventoryUnits} units</p>
                         </div>
                     </div>
                 </div>
 
-                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
+                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
                     <div className="flex items-center">
-                        <div className="rounded-full bg-indigo-100 p-3 mr-4">
-                            <DollarSign className="h-6 w-6 text-indigo-600" />
+                        <div className="rounded-full bg-accent/15 p-3 mr-4">
+                            <DollarSign className="h-6 w-6 text-accent-light" />
                         </div>
                         <div>
-                            <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Inventory Value</h3>
-                            <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>€{inventoryValue.toFixed(2)}</div>
-                            <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Expected value</p>
+                            <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>Inventory Value</h3>
+                            <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>€{inventoryValue.toFixed(2)}</div>
+                            <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>Expected value</p>
                         </div>
                     </div>
                 </div>
 
-                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
+                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
                     <div className="flex items-center">
-                        <div className="rounded-full bg-green-100 p-3 mr-4">
-                            <CheckCircle className="h-6 w-6 text-green-600" />
+                        <div className="rounded-full bg-green-500/15 p-3 mr-4">
+                            <CheckCircle className="h-6 w-6 text-green-400" />
                         </div>
                         <div>
-                            <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Total Sales</h3>
-                            <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>{soldItems.length} items</div>
-                            <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{salesUnits} units sold</p>
+                            <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>Total Sales</h3>
+                            <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>{soldItems.length} items</div>
+                            <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{salesUnits} units sold</p>
                         </div>
                     </div>
                 </div>
 
-                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
+                <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
                     <div className="flex items-center">
-                        <div className="rounded-full bg-purple-100 p-3 mr-4">
-                            <TrendingUp className="h-6 w-6 text-purple-600" />
+                        <div className="rounded-full bg-purple-500/15 p-3 mr-4">
+                            <TrendingUp className="h-6 w-6 text-purple-400" />
                         </div>
                         <div>
-                            <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Sales Revenue</h3>
-                            <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>€{salesRevenue.toFixed(2)}</div>
-                            <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Total realized</p>
+                            <h3 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>Sales Revenue</h3>
+                            <div className={`text-2xl font-bold mt-1 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>€{salesRevenue.toFixed(2)}</div>
+                            <p className={`text-xs mt-1 transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>Total realized</p>
                         </div>
                     </div>
                 </div>
             </div>
 
             {/* Current Inventory Section */}
-            <div className={`rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
-                <div className={`px-6 py-4 border-b transition-colors duration-200 ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-                    <h2 className={`text-lg font-medium transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>Current Inventory ({unsoldItems.length} items)</h2>
+            <div className={`rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
+                <div className={`px-6 py-4 border-b transition-colors duration-200 ${darkMode ? 'border-line' : 'border-line'}`}>
+                    <h2 className={`text-lg font-medium transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>Current Inventory ({unsoldItems.length} items)</h2>
                 </div>
                 <div className="overflow-x-auto">
                     <table className="w-full divide-y">
-                        <thead className={`transition-colors duration-200 ${darkMode ? 'bg-gray-700' : 'bg-gray-50'}`}>
+                        <thead className={`transition-colors duration-200 ${darkMode ? 'bg-line' : 'bg-panel'}`}>
                             <tr>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Item</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Quarter</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Purchase Date</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Units</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Total Cost</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Expected Value</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Expected Profit</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Status</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Actions</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Item</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Quarter</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Purchase Date</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Units</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Total Cost</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Expected Value</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Expected Profit</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Status</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Actions</th>
                             </tr>
                         </thead>
-                        <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-gray-800 divide-gray-700' : 'bg-white divide-gray-200'}`}>
+                        <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-panel divide-line' : 'bg-white divide-line'}`}>
                             {unsoldItems
                                 .sort((a, b) => {
                                     const dateA = parseEuropeanDate(a.date);
@@ -288,28 +288,28 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
 
                                     if (isEditing) {
                                         return (
-                                            <tr key={index} className={`transition-colors duration-200 ${darkMode ? 'bg-blue-900/30' : 'bg-blue-50'}`}>
+                                            <tr key={index} className={`transition-colors duration-200 ${darkMode ? 'bg-accent-dark/30' : 'bg-accent/10'}`}>
                                                 <td className="px-6 py-4 text-sm">
                                                     <input
                                                         type="text"
                                                         value={editForm.description}
                                                         onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
                                                         className={`w-full p-1 border rounded text-sm transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                             }`}
                                                         placeholder="Item description"
                                                     />
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>{item.quarter}</td>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>{item.quarter}</td>
                                                 <td className="px-6 py-4 text-sm">
                                                     <input
                                                         type="text"
                                                         value={editForm.date}
                                                         onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
                                                         className={`w-full p-1 border rounded text-sm transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                             }`}
                                                         placeholder="DD/MM/YYYY"
                                                     />
@@ -320,13 +320,13 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                         value={editForm.units}
                                                         onChange={(e) => setEditForm({ ...editForm, units: parseInt(e.target.value) || 1 })}
                                                         className={`w-full p-1 border rounded text-sm transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200'
-                                                                : 'bg-white border-gray-300 text-gray-900'
+                                                                ? 'bg-line border-line2 text-ink2'
+                                                                : 'bg-white border-line2 text-ink'
                                                             }`}
                                                         min="1"
                                                     />
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                     €{((parseFloat(editForm.purchasePrice) || 0) + (parseFloat(editForm.parts) || 0) * (parseInt(editForm.units) || 1)).toFixed(2)}
                                                     <div className="mt-1 space-y-1">
                                                         <input
@@ -334,8 +334,8 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                             value={editForm.purchasePrice}
                                                             onChange={(e) => setEditForm({ ...editForm, purchasePrice: e.target.value })}
                                                             className={`w-full p-1 border rounded text-xs transition-colors duration-200 ${darkMode
-                                                                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                                 }`}
                                                             placeholder="Purchase price"
                                                             step="0.01"
@@ -345,29 +345,29 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                             value={editForm.parts}
                                                             onChange={(e) => setEditForm({ ...editForm, parts: e.target.value })}
                                                             className={`w-full p-1 border rounded text-xs transition-colors duration-200 ${darkMode
-                                                                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                                 }`}
                                                             placeholder="Parts price"
                                                             step="0.01"
                                                         />
                                                     </div>
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                     €{((parseFloat(editForm.resellPrice) || 0) * (parseInt(editForm.units) || 1)).toFixed(2)}
                                                     <input
                                                         type="number"
                                                         value={editForm.resellPrice}
                                                         onChange={(e) => setEditForm({ ...editForm, resellPrice: e.target.value })}
                                                         className={`w-full p-1 border rounded text-xs mt-1 transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                             }`}
                                                         placeholder="Resell price"
                                                         step="0.01"
                                                     />
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                     €{(((parseFloat(editForm.resellPrice) || 0) - (parseFloat(editForm.purchasePrice) || 0) - (parseFloat(editForm.parts) || 0)) * (parseInt(editForm.units) || 1)).toFixed(2)}
                                                 </td>
                                                 <td className="px-6 py-4 text-sm">
@@ -375,8 +375,8 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                         value={editForm.status}
                                                         onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}
                                                         className={`w-full p-1 border rounded text-xs transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200'
-                                                                : 'bg-white border-gray-300 text-gray-900'
+                                                                ? 'bg-line border-line2 text-ink2'
+                                                                : 'bg-white border-line2 text-ink'
                                                             }`}
                                                     >
                                                         <option value="Pending">Pending</option>
@@ -397,7 +397,7 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                         </button>
                                                         <button
                                                             onClick={cancelEditing}
-                                                            className="inline-flex items-center px-2 py-1 bg-gray-600 text-white rounded text-xs hover:bg-gray-700 transition-colors duration-200"
+                                                            className="inline-flex items-center px-2 py-1 bg-line2 text-white rounded text-xs hover:bg-line transition-colors duration-200"
                                                         >
                                                             <X className="h-3 w-3 mr-1" />
                                                             Cancel
@@ -410,16 +410,16 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
 
                                     return (
                                         <tr key={index}>
-                                            <td className={`px-6 py-4 text-sm font-medium max-w-xs transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                            <td className={`px-6 py-4 text-sm font-medium max-w-xs transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                 <div className="truncate" title={item.description}>
                                                     {item.description}
                                                 </div>
                                             </td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{item.quarter}</td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{formatDisplayDate(item.date)}</td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{units}</td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>€{totalCost.toFixed(2)}</td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>€{expectedValue.toFixed(2)}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{item.quarter}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{formatDisplayDate(item.date)}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{units}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>€{totalCost.toFixed(2)}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>€{expectedValue.toFixed(2)}</td>
                                             <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${expectedProfit > 0
                                                     ? (darkMode ? 'text-green-400' : 'text-green-600')
                                                     : (darkMode ? 'text-red-400' : 'text-red-600')
@@ -428,24 +428,35 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                             </td>
                                             <td className="px-6 py-4 whitespace-nowrap text-sm">
                                                 <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${item.status && item.status.toUpperCase() === 'MISSING'
-                                                    ? 'bg-yellow-100 text-yellow-800'
+                                                    ? 'bg-yellow-900/40 text-yellow-400 border border-yellow-700/50'
                                                     : item.status && item.status.toUpperCase() === 'BEING REPAIRED'
-                                                        ? 'bg-orange-100 text-orange-800'
+                                                        ? 'bg-orange-900/40 text-orange-400 border border-orange-700/50'
                                                         : item.status && item.status.toUpperCase() === 'LISTED'
-                                                            ? 'bg-blue-100 text-blue-800'
-                                                            : 'bg-gray-100 text-gray-800'
+                                                            ? 'bg-accent/15 text-accent-light'
+                                                            : 'bg-line text-ink'
                                                     }`}>
                                                     {item.status || 'Pending'}
                                                 </span>
                                             </td>
                                             <td className="px-6 py-4 text-sm">
-                                                <button
-                                                    onClick={() => startEditing(item, index, false)}
-                                                    className="inline-flex items-center px-2 py-1 bg-blue-600 text-white rounded text-xs hover:bg-blue-700 transition-colors duration-200"
-                                                >
-                                                    <Edit className="h-3 w-3 mr-1" />
-                                                    Edit
-                                                </button>
+                                                <div className="flex gap-2">
+                                                    <button
+                                                        onClick={() => startEditing(item, index, false)}
+                                                        className="inline-flex items-center px-2 py-1 bg-accent text-white rounded text-xs hover:bg-accent-dark transition-colors duration-200"
+                                                    >
+                                                        <Edit className="h-3 w-3 mr-1" />
+                                                        Edit
+                                                    </button>
+                                                    {item.wallapopUrl && onViewHistory && (
+                                                        <button
+                                                            onClick={() => onViewHistory(item.wallapopUrl)}
+                                                            className="inline-flex items-center px-2 py-1 border border-line2 text-inksoft rounded text-xs hover:text-white hover:border-accent transition-colors duration-200"
+                                                            title="View price history in Hunter"
+                                                        >
+                                                            📈
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </td>
                                         </tr>
                                     );
@@ -453,7 +464,7 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
 
                             {unsoldItems.length === 0 && (
                                 <tr>
-                                    <td colSpan={9} className={`px-6 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                                    <td colSpan={9} className={`px-6 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                                         No items in inventory
                                     </td>
                                 </tr>
@@ -464,26 +475,26 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
             </div>
 
             {/* Historical Sales Section */}
-            <div className={`rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'}`}>
-                <div className={`px-6 py-4 border-b transition-colors duration-200 ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-                    <h2 className={`text-lg font-medium transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'}`}>Historical Sales ({soldItems.length} items)</h2>
+            <div className={`rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
+                <div className={`px-6 py-4 border-b transition-colors duration-200 ${darkMode ? 'border-line' : 'border-line'}`}>
+                    <h2 className={`text-lg font-medium transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'}`}>Historical Sales ({soldItems.length} items)</h2>
                 </div>
                 <div className="overflow-x-auto">
                     <table className="w-full divide-y">
-                        <thead className={`transition-colors duration-200 ${darkMode ? 'bg-gray-700' : 'bg-gray-50'}`}>
+                        <thead className={`transition-colors duration-200 ${darkMode ? 'bg-line' : 'bg-panel'}`}>
                             <tr>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Item</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Quarter</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Purchase Date</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Units</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Total Cost</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Sale Price</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Profit</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Margin</th>
-                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'}`}>Actions</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Item</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Quarter</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Purchase Date</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Units</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Total Cost</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Sale Price</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Profit</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Margin</th>
+                                <th className={`px-6 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'}`}>Actions</th>
                             </tr>
                         </thead>
-                        <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-gray-800 divide-gray-700' : 'bg-white divide-gray-200'}`}>
+                        <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-panel divide-line' : 'bg-white divide-line'}`}>
                             {soldItems
                                 .sort((a, b) => {
                                     const dateA = parseEuropeanDate(a.date);
@@ -505,28 +516,28 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
 
                                     if (isEditing) {
                                         return (
-                                            <tr key={index} className={`transition-colors duration-200 ${darkMode ? 'bg-blue-900/30' : 'bg-blue-50'}`}>
+                                            <tr key={index} className={`transition-colors duration-200 ${darkMode ? 'bg-accent-dark/30' : 'bg-accent/10'}`}>
                                                 <td className="px-6 py-4 text-sm">
                                                     <input
                                                         type="text"
                                                         value={editForm.description}
                                                         onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
                                                         className={`w-full p-1 border rounded text-sm transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                             }`}
                                                         placeholder="Item description"
                                                     />
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>{item.quarter}</td>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>{item.quarter}</td>
                                                 <td className="px-6 py-4 text-sm">
                                                     <input
                                                         type="text"
                                                         value={editForm.date}
                                                         onChange={(e) => setEditForm({ ...editForm, date: e.target.value })}
                                                         className={`w-full p-1 border rounded text-sm transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                             }`}
                                                         placeholder="DD/MM/YYYY"
                                                     />
@@ -537,13 +548,13 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                         value={editForm.units}
                                                         onChange={(e) => setEditForm({ ...editForm, units: parseInt(e.target.value) || 1 })}
                                                         className={`w-full p-1 border rounded text-sm transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200'
-                                                                : 'bg-white border-gray-300 text-gray-900'
+                                                                ? 'bg-line border-line2 text-ink2'
+                                                                : 'bg-white border-line2 text-ink'
                                                             }`}
                                                         min="1"
                                                     />
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                     €{((parseFloat(editForm.purchasePrice) || 0) + (parseFloat(editForm.parts) || 0) * (parseInt(editForm.units) || 1)).toFixed(2)}
                                                     <div className="mt-1 space-y-1">
                                                         <input
@@ -551,8 +562,8 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                             value={editForm.purchasePrice}
                                                             onChange={(e) => setEditForm({ ...editForm, purchasePrice: e.target.value })}
                                                             className={`w-full p-1 border rounded text-xs transition-colors duration-200 ${darkMode
-                                                                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                                 }`}
                                                             placeholder="Purchase price"
                                                             step="0.01"
@@ -562,32 +573,32 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                             value={editForm.parts}
                                                             onChange={(e) => setEditForm({ ...editForm, parts: e.target.value })}
                                                             className={`w-full p-1 border rounded text-xs transition-colors duration-200 ${darkMode
-                                                                    ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                    : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                    ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                    : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                                 }`}
                                                             placeholder="Parts price"
                                                             step="0.01"
                                                         />
                                                     </div>
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                     €{((parseFloat(editForm.resellPrice) || 0) * (parseInt(editForm.units) || 1)).toFixed(2)}
                                                     <input
                                                         type="number"
                                                         value={editForm.resellPrice}
                                                         onChange={(e) => setEditForm({ ...editForm, resellPrice: e.target.value })}
                                                         className={`w-full p-1 border rounded text-xs mt-1 transition-colors duration-200 ${darkMode
-                                                                ? 'bg-gray-700 border-gray-600 text-gray-200 placeholder-gray-400'
-                                                                : 'bg-white border-gray-300 text-gray-900 placeholder-gray-500'
+                                                                ? 'bg-line border-line2 text-ink2 placeholder-inkfaint'
+                                                                : 'bg-white border-line2 text-ink placeholder-inkfaint'
                                                             }`}
                                                         placeholder="Resell price"
                                                         step="0.01"
                                                     />
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                     €{(((parseFloat(editForm.resellPrice) || 0) - (parseFloat(editForm.purchasePrice) || 0) - (parseFloat(editForm.parts) || 0)) * (parseInt(editForm.units) || 1)).toFixed(2)}
                                                 </td>
-                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                                <td className={`px-6 py-4 text-sm transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                     {(() => {
                                                         const editTotalCost = ((parseFloat(editForm.purchasePrice) || 0) + (parseFloat(editForm.parts) || 0)) * (parseInt(editForm.units) || 1);
                                                         const editTotalProfit = ((parseFloat(editForm.resellPrice) || 0) - (parseFloat(editForm.purchasePrice) || 0) - (parseFloat(editForm.parts) || 0)) * (parseInt(editForm.units) || 1);
@@ -606,7 +617,7 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                         </button>
                                                         <button
                                                             onClick={cancelEditing}
-                                                            className="inline-flex items-center px-2 py-1 bg-gray-600 text-white rounded text-xs hover:bg-gray-700 transition-colors duration-200"
+                                                            className="inline-flex items-center px-2 py-1 bg-line2 text-white rounded text-xs hover:bg-line transition-colors duration-200"
                                                         >
                                                             <X className="h-3 w-3 mr-1" />
                                                             Cancel
@@ -619,16 +630,16 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
 
                                     return (
                                         <tr key={index} className={`transition-colors duration-200 ${darkMode ? 'bg-green-900/20' : 'bg-green-50'}`}>
-                                            <td className={`px-6 py-4 text-sm font-medium max-w-xs transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'}`}>
+                                            <td className={`px-6 py-4 text-sm font-medium max-w-xs transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'}`}>
                                                 <div className="truncate" title={item.description}>
                                                     {item.description}
                                                 </div>
                                             </td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{item.quarter}</td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{formatDisplayDate(item.date)}</td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>{units}</td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>€{totalCost.toFixed(2)}</td>
-                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>€{saleValue.toFixed(2)}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{item.quarter}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{formatDisplayDate(item.date)}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>{units}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>€{totalCost.toFixed(2)}</td>
+                                            <td className={`px-6 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>€{saleValue.toFixed(2)}</td>
                                             <td className={`px-6 py-4 whitespace-nowrap text-sm font-medium transition-colors duration-200 ${totalProfit > 0
                                                     ? (darkMode ? 'text-green-400' : 'text-green-600')
                                                     : (darkMode ? 'text-red-400' : 'text-red-600')
@@ -642,13 +653,24 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
                                                 {margin.toFixed(1)}%
                                             </td>
                                             <td className="px-6 py-4 text-sm">
-                                                <button
-                                                    onClick={() => startEditing(item, index, true)}
-                                                    className="inline-flex items-center px-2 py-1 bg-blue-600 text-white rounded text-xs hover:bg-blue-700 transition-colors duration-200"
-                                                >
-                                                    <Edit className="h-3 w-3 mr-1" />
-                                                    Edit
-                                                </button>
+                                                <div className="flex gap-2">
+                                                    <button
+                                                        onClick={() => startEditing(item, index, true)}
+                                                        className="inline-flex items-center px-2 py-1 bg-accent text-white rounded text-xs hover:bg-accent-dark transition-colors duration-200"
+                                                    >
+                                                        <Edit className="h-3 w-3 mr-1" />
+                                                        Edit
+                                                    </button>
+                                                    {item.wallapopUrl && onViewHistory && (
+                                                        <button
+                                                            onClick={() => onViewHistory(item.wallapopUrl)}
+                                                            className="inline-flex items-center px-2 py-1 border border-line2 text-inksoft rounded text-xs hover:text-white hover:border-accent transition-colors duration-200"
+                                                            title="View price history in Hunter"
+                                                        >
+                                                            📈
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </td>
                                         </tr>
                                     );
@@ -656,7 +678,7 @@ const StockOverview = ({ investments, onUpdateInvestment, darkMode = false }) =>
 
                             {soldItems.length === 0 && (
                                 <tr>
-                                    <td colSpan={9} className={`px-6 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                                    <td colSpan={9} className={`px-6 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`}>
                                         No sales recorded yet
                                     </td>
                                 </tr>

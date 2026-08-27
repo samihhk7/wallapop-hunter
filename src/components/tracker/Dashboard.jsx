@@ -19,7 +19,7 @@ import { ArrowLeft, TrendingUp, DollarSign, ShoppingBag, CheckCircle, Layers } f
 // Colors for charts
 const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d', '#FF6B6B', '#4ECDC4'];
 const PROFIT_COLOR = '#10B981'; // Green
-const INVESTMENT_COLOR = '#3B82F6'; // Blue
+const INVESTMENT_COLOR = '#7c6cf0'; // Blue
 const RESELL_COLOR = '#8B5CF6'; // Purple
 const UNITS_COLOR = '#F97316'; // Orange
 
@@ -307,10 +307,10 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
     if (active && payload && payload.length) {
       return (
         <div className={`p-3 border rounded shadow-md transition-colors duration-200 ${darkMode
-            ? 'bg-gray-800 border-gray-600'
-            : 'bg-white border-gray-200'
+            ? 'bg-panel border-line2'
+            : 'bg-white border-line'
           }`}>
-          <p className={`font-medium transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'
+          <p className={`font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'
             }`}>{label}</p>
           {payload.map((entry, index) => (
             <p key={index} style={{ color: entry.color }} className="text-sm">
@@ -328,72 +328,72 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
   const summary = calculateTotalSummary();
 
   return (
-    <div className={`w-full max-w-7xl mx-auto p-4 space-y-6 transition-colors duration-200 ${darkMode ? 'bg-gray-900' : ''
+    <div className={`w-full max-w-7xl mx-auto p-4 space-y-6 transition-colors duration-200 ${darkMode ? 'bg-void' : ''
       }`}>
       {/* Header with back button */}
       <div className="flex items-center mb-4">
         <button
           className={`inline-flex items-center mr-4 px-3 py-2 border rounded-md text-sm font-medium transition-colors duration-200 ${darkMode
-              ? 'border-gray-600 text-gray-300 bg-gray-700 hover:bg-gray-600'
-              : 'border-gray-300 text-gray-700 bg-white hover:bg-gray-50'
+              ? 'border-line2 text-ink2 bg-line hover:bg-line2'
+              : 'border-line2 text-ink2 bg-white hover:bg-line'
             }`}
           onClick={goBack}
         >
           <ArrowLeft className="h-4 w-4 mr-1" />
           Back to Investments
         </button>
-        <h1 className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+        <h1 className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
           }`}>Investment Analytics Dashboard</h1>
       </div>
 
       {/* Summary cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
           <div className="flex items-center">
-            <div className="rounded-full bg-blue-100 p-3 mr-4">
-              <ShoppingBag className="h-6 w-6 text-blue-600" />
+            <div className="rounded-full bg-accent/15 p-3 mr-4">
+              <ShoppingBag className="h-6 w-6 text-accent-light" />
             </div>
             <div>
-              <h2 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+              <h2 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                 }`}>Total Investments</h2>
-              <div className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+              <div className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
                 }`}>€{summary.totalInvested.toFixed(2)}</div>
-              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                 }`}>{summary.totalItems} items ({summary.totalUnits} units)</p>
             </div>
           </div>
         </div>
 
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
           <div className="flex items-center">
-            <div className="rounded-full bg-purple-100 p-3 mr-4">
-              <DollarSign className="h-6 w-6 text-purple-600" />
+            <div className="rounded-full bg-purple-500/15 p-3 mr-4">
+              <DollarSign className="h-6 w-6 text-purple-400" />
             </div>
             <div>
-              <h2 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+              <h2 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                 }`}>Expected Value</h2>
-              <div className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+              <div className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
                 }`}>€{summary.totalValue.toFixed(2)}</div>
-              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                 }`}>Portfolio expected value</p>
             </div>
           </div>
         </div>
 
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
           <div className="flex items-center">
-            <div className="rounded-full bg-green-100 p-3 mr-4">
-              <TrendingUp className="h-6 w-6 text-green-600" />
+            <div className="rounded-full bg-green-500/15 p-3 mr-4">
+              <TrendingUp className="h-6 w-6 text-green-400" />
             </div>
             <div>
-              <h2 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+              <h2 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                 }`}>Realized Profit</h2>
-              <div className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+              <div className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
                 }`}>€{summary.actualProfit.toFixed(2)}</div>
-              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                 }`}>
                 Expected: €{summary.totalProfit.toFixed(2)}
                 {summary.totalInvested > 0 && ` (${(summary.totalProfit / summary.totalInvested * 100).toFixed(1)}%)`}
@@ -402,18 +402,18 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
           </div>
         </div>
 
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
           <div className="flex items-center">
-            <div className="rounded-full bg-orange-100 p-3 mr-4">
-              <CheckCircle className="h-6 w-6 text-orange-600" />
+            <div className="rounded-full bg-orange-500/15 p-3 mr-4">
+              <CheckCircle className="h-6 w-6 text-orange-400" />
             </div>
             <div>
-              <h2 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+              <h2 className={`text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                 }`}>Progress</h2>
-              <div className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+              <div className={`text-2xl font-bold transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
                 }`}>{summary.soldUnits} / {summary.totalUnits}</div>
-              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+              <p className={`text-xs transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                 }`}>
                 {summary.totalUnits > 0
                   ? (summary.soldUnits / summary.totalUnits * 100).toFixed(1) + '% units sold'
@@ -427,9 +427,9 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
       {/* Main charts section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Monthly profit chart */}
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
-          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
             }`}>Monthly Performance Timeline</h2>
           {monthlyProfitData.length > 0 ? (
             <div className="h-80">
@@ -438,15 +438,15 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
                   data={monthlyProfitData}
                   margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#e5e7eb'} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#2f313f' : '#e5e7eb'} />
                   <XAxis
                     dataKey="month"
-                    tick={{ fontSize: 12, fill: darkMode ? '#9ca3af' : '#6b7280' }}
-                    axisLine={{ stroke: darkMode ? '#4b5563' : '#d1d5db' }}
+                    tick={{ fontSize: 12, fill: darkMode ? '#9497a8' : '#6b7280' }}
+                    axisLine={{ stroke: darkMode ? '#3a3d4d' : '#d1d5db' }}
                   />
                   <YAxis
-                    tick={{ fontSize: 12, fill: darkMode ? '#9ca3af' : '#6b7280' }}
-                    axisLine={{ stroke: darkMode ? '#4b5563' : '#d1d5db' }}
+                    tick={{ fontSize: 12, fill: darkMode ? '#9497a8' : '#6b7280' }}
+                    axisLine={{ stroke: darkMode ? '#3a3d4d' : '#d1d5db' }}
                   />
                   <Tooltip content={<CustomTooltip />} />
                   <Legend />
@@ -476,7 +476,7 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className={`h-80 flex items-center justify-center transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+            <div className={`h-80 flex items-center justify-center transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
               }`}>
               No monthly data available
             </div>
@@ -484,9 +484,9 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
         </div>
 
         {/* Quarterly performance */}
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
-          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
             }`}>Quarterly Performance</h2>
           {quarterlyData.length > 0 ? (
             <div className="h-80">
@@ -495,15 +495,15 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
                   data={quarterlyData}
                   margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#e5e7eb'} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#2f313f' : '#e5e7eb'} />
                   <XAxis
                     dataKey="quarter"
-                    tick={{ fontSize: 12, fill: darkMode ? '#9ca3af' : '#6b7280' }}
-                    axisLine={{ stroke: darkMode ? '#4b5563' : '#d1d5db' }}
+                    tick={{ fontSize: 12, fill: darkMode ? '#9497a8' : '#6b7280' }}
+                    axisLine={{ stroke: darkMode ? '#3a3d4d' : '#d1d5db' }}
                   />
                   <YAxis
-                    tick={{ fontSize: 12, fill: darkMode ? '#9ca3af' : '#6b7280' }}
-                    axisLine={{ stroke: darkMode ? '#4b5563' : '#d1d5db' }}
+                    tick={{ fontSize: 12, fill: darkMode ? '#9497a8' : '#6b7280' }}
+                    axisLine={{ stroke: darkMode ? '#3a3d4d' : '#d1d5db' }}
                   />
                   <Tooltip content={<CustomTooltip />} />
                   <Legend />
@@ -514,7 +514,7 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className={`h-80 flex items-center justify-center transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+            <div className={`h-80 flex items-center justify-center transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
               }`}>
               No quarterly data available
             </div>
@@ -522,9 +522,9 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
         </div>
 
         {/* Item status distribution */}
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
-          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
             }`}>Unit Status Distribution</h2>
           {statusData.length > 0 ? (
             <div className="h-80">
@@ -550,7 +550,7 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className={`h-80 flex items-center justify-center transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+            <div className={`h-80 flex items-center justify-center transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
               }`}>
               No status data available
             </div>
@@ -558,9 +558,9 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
         </div>
 
         {/* Top profit items */}
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
-          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
             }`}>Top Profit Items</h2>
           {topProfitItems.length > 0 ? (
             <div className="h-80">
@@ -570,18 +570,18 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
                   layout="vertical"
                   margin={{ top: 5, right: 30, left: 100, bottom: 5 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#e5e7eb'} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#2f313f' : '#e5e7eb'} />
                   <XAxis
                     type="number"
-                    tick={{ fontSize: 12, fill: darkMode ? '#9ca3af' : '#6b7280' }}
-                    axisLine={{ stroke: darkMode ? '#4b5563' : '#d1d5db' }}
+                    tick={{ fontSize: 12, fill: darkMode ? '#9497a8' : '#6b7280' }}
+                    axisLine={{ stroke: darkMode ? '#3a3d4d' : '#d1d5db' }}
                   />
                   <YAxis
                     type="category"
                     dataKey="name"
                     width={90}
-                    tick={{ fontSize: 10, fill: darkMode ? '#9ca3af' : '#6b7280' }}
-                    axisLine={{ stroke: darkMode ? '#4b5563' : '#d1d5db' }}
+                    tick={{ fontSize: 10, fill: darkMode ? '#9497a8' : '#6b7280' }}
+                    axisLine={{ stroke: darkMode ? '#3a3d4d' : '#d1d5db' }}
                   />
                   <Tooltip content={<CustomTooltip />} />
                   <Bar dataKey="profit" name="Total Profit" fill={PROFIT_COLOR} />
@@ -589,7 +589,7 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
               </ResponsiveContainer>
             </div>
           ) : (
-            <div className={`h-80 flex items-center justify-center transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+            <div className={`h-80 flex items-center justify-center transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
               }`}>
               No profitable items yet
             </div>
@@ -600,51 +600,51 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
       {/* Additional metrics section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Profit Margin by Category */}
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
-          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
             }`}>Profit Margin by Category</h2>
           <div className="overflow-x-auto">
-            <table className={`min-w-full divide-y transition-colors duration-200 ${darkMode ? 'divide-gray-600' : 'divide-gray-200'
+            <table className={`min-w-full divide-y transition-colors duration-200 ${darkMode ? 'divide-line2' : 'divide-line'
               }`}>
-              <thead className={`transition-colors duration-200 ${darkMode ? 'bg-gray-700' : 'bg-gray-50'
+              <thead className={`transition-colors duration-200 ${darkMode ? 'bg-line' : 'bg-panel'
                 }`}>
                 <tr>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Category</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Items</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Units</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Investment</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Profit</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Margin</th>
                 </tr>
               </thead>
-              <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-gray-800 divide-gray-600' : 'bg-white divide-gray-200'
+              <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-panel divide-line2' : 'bg-white divide-line'
                 }`}>
                 {profitMarginByCategory.map((category, index) => (
                   <tr key={index}>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'
                       }`}>
                       {category.category}
                     </td>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       {category.count}
                     </td>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       {category.units}
                     </td>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       €{category.investment.toFixed(0)}
                     </td>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       €{category.profit.toFixed(0)}
                     </td>
@@ -659,7 +659,7 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
 
                 {profitMarginByCategory.length === 0 && (
                   <tr>
-                    <td colSpan={6} className={`px-4 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td colSpan={6} className={`px-4 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       No category data available
                     </td>
@@ -671,55 +671,55 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
         </div>
 
         {/* Quarterly Status Breakdown */}
-        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-gray-800' : 'bg-white'
+        <div className={`p-4 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'
           }`}>
-          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-gray-900'
+          <h2 className={`text-lg font-medium mb-4 transition-colors duration-200 ${darkMode ? 'text-white' : 'text-ink'
             }`}>Quarterly Status & Stock Value</h2>
           <div className="overflow-x-auto">
-            <table className={`min-w-full divide-y transition-colors duration-200 ${darkMode ? 'divide-gray-600' : 'divide-gray-200'
+            <table className={`min-w-full divide-y transition-colors duration-200 ${darkMode ? 'divide-line2' : 'divide-line'
               }`}>
-              <thead className={`transition-colors duration-200 ${darkMode ? 'bg-gray-700' : 'bg-gray-50'
+              <thead className={`transition-colors duration-200 ${darkMode ? 'bg-line' : 'bg-panel'
                 }`}>
                 <tr>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Quarter</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Items</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Sold</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Pending</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Stock Value</th>
-                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-gray-300' : 'text-gray-500'
+                  <th className={`px-4 py-3 text-left text-xs font-medium uppercase tracking-wider transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-inkfaint'
                     }`}>Completion</th>
                 </tr>
               </thead>
-              <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-gray-800 divide-gray-600' : 'bg-white divide-gray-200'
+              <tbody className={`divide-y transition-colors duration-200 ${darkMode ? 'bg-panel divide-line2' : 'bg-white divide-line'
                 }`}>
                 {quarterlyData.map((quarter, index) => (
                   <tr key={index}>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-gray-200' : 'text-gray-900'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm font-medium transition-colors duration-200 ${darkMode ? 'text-ink2' : 'text-ink'
                       }`}>
                       {quarter.quarter}
                     </td>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       {quarter.count}
                     </td>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       {quarter.sold}
                     </td>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       {quarter.pending}
                     </td>
-                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td className={`px-4 py-4 whitespace-nowrap text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       <div>
                         <div className="font-medium">€{(quarter.holdingValue || 0).toFixed(0)}</div>
-                        <div className={`text-xs transition-colors duration-200 ${darkMode ? 'text-gray-500' : 'text-gray-400'
+                        <div className={`text-xs transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                           }`}>
                           Cost: €{(quarter.holdingInvestment || 0).toFixed(0)}
                         </div>
@@ -727,14 +727,14 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
                     </td>
                     <td className="px-4 py-4 whitespace-nowrap text-sm">
                       <div className="flex items-center">
-                        <div className={`w-full rounded-full h-2.5 min-w-[60px] transition-colors duration-200 ${darkMode ? 'bg-gray-600' : 'bg-gray-200'
+                        <div className={`w-full rounded-full h-2.5 min-w-[60px] transition-colors duration-200 ${darkMode ? 'bg-line2' : 'bg-gray-200'
                           }`}>
                           <div
                             className="bg-green-600 h-2.5 rounded-full"
                             style={{ width: `${quarter.count > 0 ? (quarter.sold / quarter.count * 100) : 0}%` }}>
                           </div>
                         </div>
-                        <span className={`ml-2 text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-600'
+                        <span className={`ml-2 text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inksoft'
                           }`}>
                           {quarter.count > 0 ? ((quarter.sold / quarter.count) * 100).toFixed(0) : 0}%
                         </span>
@@ -745,7 +745,7 @@ const Dashboard = ({ investments, goBack, calculateTotalSummary, darkMode = fals
 
                 {quarterlyData.length === 0 && (
                   <tr>
-                    <td colSpan={6} className={`px-4 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-gray-400' : 'text-gray-500'
+                    <td colSpan={6} className={`px-4 py-4 text-center text-sm transition-colors duration-200 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'
                       }`}>
                       No quarterly data available
                     </td>

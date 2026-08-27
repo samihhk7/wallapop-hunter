@@ -49,6 +49,13 @@ interface WatchlistItem {
   addedAt: number;
   note?: string;
   tag?: string;
+  // Snapshot of Hunter's scored data at the moment this was pinned — carried
+  // through to Empire's Vault if this item is later moved to "Bought".
+  hunterScore?: number;
+  sellerRating?: number;
+  sellerReviews?: number;
+  views?: number;
+  likes?: number;
 }
 
   // --- TABS STATE ---
@@ -121,6 +128,22 @@ function App() {
   const [visitedUrls, setVisitedUrls] = useState<Set<string>>(new Set());
   // Toggle between 'hunter' (Scraping) and 'empire' (CRM/Vault)
   const [activeSection, setActiveSection] = useState<'hunter' | 'empire'>('hunter');
+  // Bridge for "Send to Empire" — Empire used to have its own separate (weaker)
+  // scraper to find things to buy; this replaces that with a handoff from Hunter's
+  // own scored results straight into Empire's "Add Investment" form.
+  const [pendingEmpireItem, setPendingEmpireItem] = useState<any | null>(null);
+  // Lightweight mirror of Empire's vault_items, loaded once at hydrate and refreshed
+  // whenever you come back from Empire — powers the profit loop-back (Intel) and
+  // inventory-aware warnings on Hunter's own cards.
+  const [vaultItems, setVaultItems] = useState<any[]>([]);
+  useEffect(() => {
+    if (!isHydrated || activeSection !== 'hunter') return;
+    db.loadVaultItems().then(setVaultItems);
+  }, [activeSection, isHydrated]);
+  // "View price history" link-back from a Vault record — jumps into Hunter's own
+  // History view and highlights the matching row instead of leaving it a dead end.
+  // (scroll-into-view effect declared further below, once generalView exists)
+  const [historyFocusUrl, setHistoryFocusUrl] = useState<string | null>(null);
   // Sidebar is an off-canvas drawer below the lg breakpoint
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   // Below the lg breakpoint, Hunt renders the Quick Search screen instead of the desktop dashboard
@@ -164,6 +187,32 @@ const handleSort = () => {
   setSearchTabs(_searchTabs);
 };
   
+
+  // Hands a Hunter result straight to Empire's "Add Investment" form, pre-filled —
+  // the replacement for Empire's old, weaker built-in scraper.
+  const sendToEmpire = (item: any) => {
+    setPendingEmpireItem({
+      description: item.title,
+      price: item.cleanPrice ?? parseFloat((item.price || '0').replace(/[^0-9,.]/g, '').replace(',', '.') || '0'),
+      url: item.url,
+      image: item.image,
+      hunterScore: item.hunterScore,
+      sellerRating: item.sellerRating,
+      sellerReviews: item.sellerReviews,
+      views: item.views,
+      likes: item.likes,
+    });
+    setActiveSection('empire');
+  };
+
+  // Vault -> Hunter link-back: a Vault record isn't a dead end, it's the same URL
+  // Hunter has been tracking in history_items since the day it was first seen.
+  const viewPriceHistory = (url: string) => {
+    setActiveSection('hunter');
+    setGeneralView('history');
+    setSelectedHistoryKeyword('ALL');
+    setHistoryFocusUrl(url);
+  };
 
   const handleMoveToStock = async (item: any) => {
     if (!confirm(`💸 SOLD! \n\nConfirm purchase of "${item.title}" for ${item.price}?`)) return;
@@ -361,6 +410,11 @@ const activeTab = currentSearchTab.viewMode || 'grid';
 // Board and History are global (one watchlist, one history store — not scoped to any
 // search tab), so they live outside the per-tab viewMode instead of being one of its options.
 const [generalView, setGeneralView] = useState<'board' | 'history' | null>(null);
+useEffect(() => {
+  if (!historyFocusUrl) return;
+  const el = document.getElementById(`history-row-${encodeURIComponent(historyFocusUrl)}`);
+  el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}, [historyFocusUrl, generalView]);
 // Quick-look modal (desktop + mobile share this) — opens in place instead of every
 // click leaving straight to Wallapop.
 const [quickLookItem, setQuickLookItem] = useState<any | null>(null);
@@ -750,13 +804,15 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
   useEffect(() => {
     const init = async () => {
       // Load all data from Supabase in parallel
-      const [rawHistory, rawWatchlist, rawTabs, rawLogs, rawSettings] = await Promise.all([
+      const [rawHistory, rawWatchlist, rawTabs, rawLogs, rawSettings, rawVaultItems] = await Promise.all([
         db.loadHistory(),
         db.loadWatchlist(),
         db.loadSearchTabs(),
         db.loadScanLogs(),
         db.loadUserSettings(),
+        db.loadVaultItems(),
       ]);
+      setVaultItems(rawVaultItems);
 
       // History: convert from DB shape (snake_case) to app shape (camelCase)
       const historyMap: Record<string, any> = {};
@@ -787,6 +843,11 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
         addedAt: w.added_at,
         note: w.note || '',
         tag: w.tag || '',
+        hunterScore: w.hunter_score ?? undefined,
+        sellerRating: w.seller_rating ?? undefined,
+        sellerReviews: w.seller_reviews ?? undefined,
+        views: w.views ?? undefined,
+        likes: w.likes ?? undefined,
       }));
       setWatchlist(watchlistItems);
 
@@ -1146,9 +1207,20 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
               price: item.price,
               image: item.image,
               status: 'inbox' as const,
-              addedAt: Date.now()
+              addedAt: Date.now(),
+              // Snapshot Hunter's scored context now, while it's available — the
+              // Board card and, later, the Vault record both read it from here.
+              hunterScore: item.hunterScore,
+              sellerRating: item.sellerRating,
+              sellerReviews: item.sellerReviews,
+              views: item.views,
+              likes: item.likes,
           };
-          db.upsertWatchlistItem({ ...newItem, added_at: newItem.addedAt } as any);
+          db.upsertWatchlistItem({
+            ...newItem, added_at: newItem.addedAt,
+            hunter_score: newItem.hunterScore, seller_rating: newItem.sellerRating,
+            seller_reviews: newItem.sellerReviews, views: newItem.views, likes: newItem.likes,
+          } as any);
           return [...prev, newItem];
       });
   };
@@ -1633,6 +1705,37 @@ const calculateMarketStatus = (prices: number[]) => {
     );
   };
 
+  // Matches a search keyword against Empire's vault_items by description, so Hunter
+  // can surface what you've actually made (or are still sitting on) for this kind
+  // of item — real numbers Empire already had, not just live-market stats.
+  const getEmpireStatsForKeyword = (kw: string) => {
+    const words = (kw || '').toLowerCase().split(/\s+/).filter(w => w.length >= 3);
+    if (words.length === 0 || vaultItems.length === 0) return null;
+    const matches = vaultItems.filter(v => {
+      const desc = (v.description || '').toLowerCase();
+      return words.every(w => desc.includes(w));
+    });
+    if (matches.length === 0) return null;
+    const sold = matches.filter(v => (v.status || '').toUpperCase() === 'SOLD');
+    const unsold = matches.filter(v => (v.status || '').toUpperCase() !== 'SOLD');
+    const avgProfit = sold.length > 0 ? sold.reduce((a, b) => a + (parseFloat(b.profit) || 0), 0) / sold.length : null;
+    return { soldCount: sold.length, avgProfit, unsoldCount: unsold.length };
+  };
+
+  // Per-card inventory check — stricter than the keyword match above (requires
+  // several matching words from the item's own title) so it doesn't fire on every
+  // loosely-related result, just genuinely-the-same item you're still sitting on.
+  const getUnsoldCountForTitle = (title: string) => {
+    if (!title || vaultItems.length === 0) return 0;
+    const words = title.toLowerCase().split(/\s+/).filter(w => w.length >= 4).slice(0, 4);
+    if (words.length === 0) return 0;
+    return vaultItems.filter(v => {
+      if ((v.status || '').toUpperCase() === 'SOLD') return false;
+      const desc = (v.description || '').toLowerCase();
+      return words.every(w => desc.includes(w));
+    }).length;
+  };
+
   const scoredItems = useMemo(
     () => computeHunterScores(currentSearchTab.items, history),
     [currentSearchTab.items, history]
@@ -1742,8 +1845,9 @@ const calculateMarketStatus = (prices: number[]) => {
       variants: variants.sort((a, b) => b.items.length - a.items.length),
       cheapCount,
       hotCount,
+      empireStats: getEmpireStatsForKeyword(mobileKeyword),
     };
-  }, [mobileResults, mobileKeyword]);
+  }, [mobileResults, mobileKeyword, vaultItems]);
 
   // --- FILTERS & SORT ---
   const filteredItems = useMemo(() => {
@@ -1876,7 +1980,13 @@ const calculateMarketStatus = (prices: number[]) => {
       {activeSection === 'empire' && (
         <div className="absolute inset-0 z-50 overflow-auto">
           <Suspense fallback={<div className="h-full w-full flex items-center justify-center bg-void text-inkfaint">Loading Empire…</div>}>
-            <InvestmentTracker darkMode={true} onBack={() => setActiveSection('hunter')} />
+            <InvestmentTracker
+              darkMode={true}
+              onBack={() => setActiveSection('hunter')}
+              pendingItem={pendingEmpireItem}
+              onConsumePendingItem={() => setPendingEmpireItem(null)}
+              onViewHistory={viewPriceHistory}
+            />
           </Suspense>
         </div>
       )}
@@ -2451,6 +2561,18 @@ const calculateMarketStatus = (prices: number[]) => {
                   </div>
                 </div>
 
+                {mobileIntel.empireStats && (
+                  <div className="flex items-start gap-2 pt-2 border-t border-line">
+                    <span className="text-lg flex-shrink-0">🏛️</span>
+                    <p className="text-xs text-ink2">
+                      {mobileIntel.empireStats.avgProfit != null
+                        ? <>Averaged <strong className="text-green-400">+{mobileIntel.empireStats.avgProfit.toFixed(0)}€</strong> on {mobileIntel.empireStats.soldCount} sold like this in Empire.</>
+                        : <>{mobileIntel.empireStats.unsoldCount} unsold like this in Empire already.</>
+                      }
+                    </p>
+                  </div>
+                )}
+
                 {(mobileIntel.cheapCount > 0 || mobileIntel.hotCount > 0) && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {mobileIntel.cheapCount > 0 && (
@@ -2643,6 +2765,11 @@ const calculateMarketStatus = (prices: number[]) => {
                         )}
                       </div>
                       {renderSparkline(item.url)}
+                      {getUnsoldCountForTitle(item.title) > 0 && (
+                        <div className="mt-1.5 text-[10px] font-semibold bg-amber-900/20 border border-amber-700/40 text-amber-400 rounded px-2 py-1 inline-block">
+                          📦 {getUnsoldCountForTitle(item.title)} unsold in Empire
+                        </div>
+                      )}
                     </div>
                     {!mobileBulkMode && (
                       <>
@@ -3456,7 +3583,14 @@ const calculateMarketStatus = (prices: number[]) => {
                                     {historyViewItems.map((h, idx) => {
                                         const drop = h.firstPrice - h.lastPrice;
                                         return (
-                                            <tr key={idx} className={`hover:bg-line/30 ${h.isSold ? 'opacity-60 bg-red-900/10' : h.isReserved ? 'bg-purple-900/10' : ''}`}>
+                                            <tr
+                                                key={idx}
+                                                id={`history-row-${encodeURIComponent(h.url)}`}
+                                                className={`hover:bg-line/30 transition ${
+                                                    historyFocusUrl === h.url ? 'bg-accent/15 ring-1 ring-inset ring-accent' :
+                                                    h.isSold ? 'opacity-60 bg-red-900/10' : h.isReserved ? 'bg-purple-900/10' : ''
+                                                }`}
+                                            >
                                                 <td className="p-4">
                                                     {h.isSold ? (
                                                         <span className="bg-red-900/50 text-red-300 px-2 py-1 rounded text-[10px] font-bold border border-red-700">👻 SOLD/GONE</span>
@@ -3538,6 +3672,27 @@ const calculateMarketStatus = (prices: number[]) => {
               <div className="text-xs text-inkfaint mt-2">Lowest price found</div>
             </div>
           </div>
+
+          {/* EMPIRE PROFIT LOOP-BACK */}
+          {(() => {
+            const es = getEmpireStatsForKeyword(keyword);
+            if (!es) return null;
+            return (
+              <div className="bg-gradient-to-br from-accent/10 to-panel p-4 rounded-xl border border-accent/30 flex items-center gap-4">
+                <span className="text-2xl">🏛️</span>
+                <div className="flex-1">
+                  <h4 className="font-bold text-accent-light text-sm">Your Empire history for this search</h4>
+                  <p className="text-sm text-ink2 mt-0.5">
+                    {es.avgProfit != null
+                      ? <>You've averaged <strong className="text-green-400">+{es.avgProfit.toFixed(0)}€</strong> profit on {es.soldCount} sold item{es.soldCount === 1 ? '' : 's'} like this.</>
+                      : <>You have {es.unsoldCount} unsold item{es.unsoldCount === 1 ? '' : 's'} like this in Empire — none sold yet.</>
+                    }
+                    {es.avgProfit != null && es.unsoldCount > 0 && <> {es.unsoldCount} still unsold.</>}
+                  </p>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Smart Alerts */}
           {(() => {
@@ -3852,6 +4007,13 @@ const calculateMarketStatus = (prices: number[]) => {
                            >
                                📌
                            </button>
+                           <button
+                                onClick={(e) => { e.preventDefault(); sendToEmpire(item); }}
+                                className="absolute top-3 right-12 z-30 w-8 h-8 rounded-full flex items-center justify-center shadow-lg bg-void/80 text-inksoft hover:text-white transition"
+                                title="Send to Empire"
+                           >
+                               🏛️
+                           </button>
 
                            <a href={item.url}
                               target="_blank"
@@ -4082,6 +4244,14 @@ const calculateMarketStatus = (prices: number[]) => {
                     >
                         📌
                     </button>
+                    {/* Send to Empire */}
+                    <button
+                        onClick={(e) => { e.preventDefault(); sendToEmpire(item); }}
+                        className="absolute top-3 right-12 z-30 w-8 h-8 rounded-full flex items-center justify-center shadow-lg bg-void/80 text-inksoft hover:text-white transition"
+                        title="Send to Empire"
+                    >
+                        🏛️
+                    </button>
 
                     <a href={item.url}
                        target="_blank"
@@ -4171,6 +4341,11 @@ const calculateMarketStatus = (prices: number[]) => {
                                 <span className="text-amber-500 font-bold">{item.minutes_ago < 60 ? '🔥 NEW' : ''}</span>
                             </div>
                             {renderSparkline(item.url) && <div className="pt-2">{renderSparkline(item.url)}</div>}
+                            {getUnsoldCountForTitle(item.title) > 0 && (
+                                <div className="mt-2 text-[10px] font-semibold bg-amber-900/20 border border-amber-700/40 text-amber-400 rounded px-2 py-1">
+                                    📦 {getUnsoldCountForTitle(item.title)} unsold in Empire
+                                </div>
+                            )}
                         </div>
                     </a>
                  </div>
@@ -4429,6 +4604,12 @@ const calculateMarketStatus = (prices: number[]) => {
                       }`}
                     >
                       📌 {watchlist.some(w => w.url === quickLookItem.url) ? 'Pinned' : 'Pin'}
+                    </button>
+                    <button
+                      onClick={() => { sendToEmpire(quickLookItem); setQuickLookItem(null); }}
+                      className="flex-1 text-center text-xs font-bold py-2.5 rounded-lg bg-line text-ink2 hover:bg-line2 transition"
+                    >
+                      🏛️ Empire
                     </button>
                     <a
                       href={quickLookItem.url}

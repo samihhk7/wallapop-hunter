@@ -136,3 +136,16 @@ ALTER TABLE history_items ADD COLUMN IF NOT EXISTS is_reserved BOOLEAN DEFAULT f
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS mobile_quick_search JSONB DEFAULT '{}';
 ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS note TEXT DEFAULT '';
 ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS tag  TEXT DEFAULT '';
+ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS hunter_score FLOAT;
+ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS seller_rating FLOAT;
+ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS seller_reviews INT;
+ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS views INT;
+ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS likes INT;
+-- Hunter -> Empire bridge: carries the scored/verified context of a buy into its
+-- Vault record instead of just title/price/url.
+ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS image TEXT;
+ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS hunter_score FLOAT;
+ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS seller_rating FLOAT;
+ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS seller_reviews INT;
+ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS views INT;
+ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS likes INT;
