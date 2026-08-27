@@ -38,6 +38,8 @@ export interface WatchlistItem {
   image: string;
   status: 'inbox' | 'negotiating' | 'bought';
   added_at: number;
+  note?: string;
+  tag?: string;
 }
 
 export interface ScanLog {
@@ -191,6 +193,8 @@ export async function loadWatchlist(): Promise<WatchlistItem[]> {
     image: row.image,
     status: row.status,
     added_at: row.added_at,
+    note: row.note || '',
+    tag: row.tag || '',
   }));
 }
 

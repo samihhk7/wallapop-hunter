@@ -134,3 +134,5 @@ CREATE POLICY "Own user_settings" ON user_settings FOR ALL USING (auth.uid() = u
 -- ============================================================
 ALTER TABLE history_items ADD COLUMN IF NOT EXISTS is_reserved BOOLEAN DEFAULT false;
 ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS mobile_quick_search JSONB DEFAULT '{}';
+ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS note TEXT DEFAULT '';
+ALTER TABLE watchlist     ADD COLUMN IF NOT EXISTS tag  TEXT DEFAULT '';

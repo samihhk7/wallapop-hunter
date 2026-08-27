@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect, useRef, useCallback, lazy, Suspense } fro
 import {
   Crosshair, Crown, Settings, X, Menu, Eye, EyeOff, Star, Radar, Loader2, Pause, Plus, LogOut,
   Zap, Target, Euro, Clock, Search, Trash2, Pin, History, Coffee, ArrowUp, ArrowDown,
+  Bell, Scale, Command,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import * as db from '../lib/db';
@@ -46,6 +47,8 @@ interface WatchlistItem {
   image: string;
   status: 'inbox' | 'negotiating' | 'bought';
   addedAt: number;
+  note?: string;
+  tag?: string;
 }
 
   // --- TABS STATE ---
@@ -234,7 +237,26 @@ const handleSort = () => {
     if (hours < 24) return `${hours}h ${mins}m ago`;
     return `${Math.floor(hours / 24)}d ago`;
   };
-  
+
+  // Same "Xm/h/d ago" formatting as getDynamicTimeAgo, but for a raw timestamp
+  // (used by the Notification Center, which has no scraped item attached).
+  const getRelativeTime = (ts: number) => {
+    const minutes = Math.floor((Date.now() - ts) / 60000);
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes}m ago`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `${hours}h ago`;
+    return `${Math.floor(hours / 24)}d ago`;
+  };
+
+  // Deterministic tag -> color hue so the same tag text always renders the same
+  // pill color across Board cards, without needing a fixed tag palette to manage.
+  const tagHue = (tag: string) => {
+    let hash = 0;
+    for (let i = 0; i < tag.length; i++) hash = (hash * 31 + tag.charCodeAt(i)) % 360;
+    return hash;
+  };
+
   // Search Mode
   const [searchMode, setSearchMode] = useState<'relevance' | 'newest'>('newest'); 
   const [loading, setLoading] = useState(false);
@@ -348,6 +370,37 @@ const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
 // Bulk select mode (mobile quick search)
 const [mobileBulkMode, setMobileBulkMode] = useState(false);
 const [mobileSelectedUrls, setMobileSelectedUrls] = useState<Set<string>>(new Set());
+// Notification Center — in-memory event inbox (mirrors the OS notify() calls plus
+// price-drop events); intentionally not persisted, same lifetime as a browser toast.
+const [notifications, setNotifications] = useState<{ id: string; type: 'new' | 'drop' | 'complete' | 'error'; title: string; sub: string; ts: number; read: boolean }[]>([]);
+const [showNotifCenter, setShowNotifCenter] = useState(false);
+// Compare Mode — reuses the bulk-select checkboxes; opens once 2+ are selected.
+// Holds the actual item objects (not just urls) so both desktop (sortedItems) and
+// mobile (mobileResults) can feed the same modal without it knowing which list.
+const [compareItems, setCompareItems] = useState<any[] | null>(null);
+// Command Palette (desktop ⌘K) / mobile action sheet
+const [showCommandPalette, setShowCommandPalette] = useState(false);
+const [paletteQuery, setPaletteQuery] = useState('');
+const [paletteIndex, setPaletteIndex] = useState(0);
+const [showMobileActions, setShowMobileActions] = useState(false);
+// Score Breakdown popover — holds the url of the card whose bubble was clicked
+const [scoreBreakdownFor, setScoreBreakdownFor] = useState<string | null>(null);
+
+// ⌘K / Ctrl+K opens the command palette from anywhere on desktop; Escape closes it.
+useEffect(() => {
+  const handler = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      setPaletteQuery('');
+      setPaletteIndex(0);
+      setShowCommandPalette(v => !v);
+    } else if (e.key === 'Escape') {
+      setShowCommandPalette(false);
+    }
+  };
+  window.addEventListener('keydown', handler);
+  return () => window.removeEventListener('keydown', handler);
+}, []);
 // --- SCAN QUEUE STATE ---
 const [scanQueue, setScanQueue] = useState<string[]>([]); // Array of tab IDs to scan
 const [currentlyScanning, setCurrentlyScanning] = useState<string | null>(null); // Which tab is scanning now
@@ -438,8 +491,22 @@ useEffect(() => {
   // Fires a real browser notification, gated on the matching scanSettings toggle.
   // Previously these toggles existed in Settings but nothing ever called Notification()
   // except the standalone "Test Notification" button.
+  // In-app Notification Center feed — separate from the OS-level Notification() call
+  // below so price-drop events (frequent, per-item) can log here without also
+  // spamming the native notification tray.
+  const addNotification = (type: 'new' | 'drop' | 'complete' | 'error', title: string, sub: string) => {
+    setNotifications(prev => [
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, type, title, sub, ts: Date.now(), read: false },
+      ...prev,
+    ].slice(0, 50));
+  };
+  const markAllNotifsRead = () => setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+  const unreadNotifCount = notifications.filter(n => !n.read).length;
+
   const notify = (enabled: boolean, title: string, body: string) => {
     if (!enabled) return;
+    const type = /fail|error/i.test(title) ? 'error' : /new/i.test(title) ? 'new' : 'complete';
+    addNotification(type, title, body);
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     try { new Notification(title, { body }); } catch { /* ignore */ }
   };
@@ -718,6 +785,8 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
         image: w.image,
         status: w.status as 'inbox' | 'negotiating' | 'bought',
         addedAt: w.added_at,
+        note: w.note || '',
+        tag: w.tag || '',
       }));
       setWatchlist(watchlistItems);
 
@@ -910,6 +979,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
 
       // 2. Update History Items
       let ghostCandidates: string[] = [];
+      const dropsThisScan: { title: string; old: number; newPrice: number }[] = [];
       setHistory(prev => {
           const next = { ...prev };
           let changed = false;
@@ -933,6 +1003,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
                   // Price Drop Check
                   if (priceVal < record.lastPrice) {
                       record.priceDrops.push({ date: now, old: record.lastPrice, new: priceVal });
+                      dropsThisScan.push({ title: item.title, old: record.lastPrice, newPrice: priceVal });
                       record.lowestPrice = Math.min(record.lowestPrice, priceVal);
                       changed = true;
                   }
@@ -975,6 +1046,16 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       });
 
       if (ghostCandidates.length > 0) verifyGhostItems(ghostCandidates);
+
+      // Log price drops to the Notification Center. Capped per scan so a keyword
+      // with dozens of drops doesn't flood the inbox with one entry each.
+      if (dropsThisScan.length > 0 && dropsThisScan.length <= 5) {
+          dropsThisScan.forEach(d => {
+              addNotification('drop', `📉 ${d.title.slice(0, 40)} dropped to ${d.newPrice}€`, `was ${d.old}€ · "${currentKeyword}"`);
+          });
+      } else if (dropsThisScan.length > 5) {
+          addNotification('drop', `📉 ${dropsThisScan.length} price drops detected`, `"${currentKeyword}"`);
+      }
   };
 
   // Checks each "missing from this scan" item's REAL current status directly
@@ -1108,6 +1189,20 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
         if (item.url !== url) return item;
         db.upsertWatchlistItem({ url: item.url, title: item.title, price: item.price, image: item.image, status: toStatus, added_at: item.addedAt } as any);
         return { ...item, status: toStatus };
+      }));
+  };
+
+  // Persists a Board card's note/tag. Only touches the fields passed in — omitted
+  // fields are left alone by Supabase's upsert (see moveWatchlistItem above).
+  const updateWatchlistMeta = (url: string, patch: { note?: string; tag?: string }) => {
+      setWatchlist(prev => prev.map(item => {
+        if (item.url !== url) return item;
+        const updated = { ...item, ...patch };
+        db.upsertWatchlistItem({
+          url: item.url, title: item.title, price: item.price, image: item.image,
+          status: item.status, added_at: item.addedAt, note: updated.note, tag: updated.tag,
+        } as any);
+        return updated;
       }));
   };
 
@@ -1429,24 +1524,36 @@ const calculateMarketStatus = (prices: number[]) => {
       const variance = realItems.reduce((a,b) => a + Math.pow(b - mean, 2), 0) / (realItems.length || 1);
       const stdDev = Math.sqrt(variance) || 1;
 
+      // Weight sliders in Settings (weightPrice/weightFreshness/weightDemand) previously
+      // saved to Supabase but were never actually read anywhere — the score was hardcoded.
+      // Now the three sub-scores below are blended by those weights, and the breakdown
+      // (see scoreBreakdownFor) shows the reader exactly what each contributed.
+      const totalWeight = (weightPrice + weightFreshness + weightDemand) || 1;
+
       return items.map(item => {
           const price = parseFloat(item.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0');
 
           // Flag if it was removed by IQR
           const isOutlier = price < lowerBound || price > upperBound;
 
-          // 3. SCORING: Z-Score (How good is this price compared to the curve?)
-          // Lower price = Lower Z-Score = Higher Hunter Score
+          // Sub-score 1: PRICE — z-score standing vs. the rest of this search (lower price = higher score)
           const zScore = (price - mean) / stdDev;
-          let score = 5 - (zScore * 2.5); // Baseline is 5, drops add points
+          const priceSub = Math.max(0, Math.min(10, 5 - (zScore * 2.5)));
 
-          // Bonus Points (Views/Likes) - Ported from Python
-          if (item.views > 200) score += 1.5;
-          if (item.likes > 10) score += 1.5;
-          if (item.minutes_ago < 60) score += 1.0;
+          // Sub-score 2: FRESHNESS — how recently it was listed
+          const minutesAgo = item.minutes_ago === 999999 ? null : item.minutes_ago;
+          const freshnessSub = minutesAgo == null ? 5 :
+              minutesAgo < 60 ? 10 :
+              minutesAgo < 360 ? 8 :
+              minutesAgo < 1440 ? 6 :
+              minutesAgo < 4320 ? 4 :
+              minutesAgo < 10080 ? 2 : 1;
 
-          // Normalize Score (0 to 10)
-          score = Math.max(0, Math.min(10, Math.round(score * 10) / 10));
+          // Sub-score 3: DEMAND — views + likes, capped at 10
+          const demandSub = Math.max(0, Math.min(10, (item.views || 0) / 40 + (item.likes || 0) / 2));
+
+          const blended = (priceSub * weightPrice + freshnessSub * weightFreshness + demandSub * weightDemand) / totalWeight;
+          const score = Math.max(0, Math.min(10, Math.round(blended * 10) / 10));
 
           // History check
           const hist = historyMap[item.url];
@@ -1456,6 +1563,7 @@ const calculateMarketStatus = (prices: number[]) => {
           return {
               ...item,
               hunterScore: isOutlier ? 0 : score,
+              scoreBreakdown: { price: Math.round(priceSub * 10) / 10, freshness: freshnessSub, demand: Math.round(demandSub * 10) / 10 },
               trustScore: calculateTrustScore(item.sellerRating, item.sellerReviews), // ✅ NOW CALCULATED
               isRisky: calculateTrustScore(item.sellerRating, item.sellerReviews) < 40, // ✅ NOW ACCURATE
               isOutlier,
@@ -1464,6 +1572,65 @@ const calculateMarketStatus = (prices: number[]) => {
               cleanPrice: price // Store numeric price for graphs
           };
       });
+  };
+
+  // Shared score-breakdown popover — anchored under whichever bubble is clicked,
+  // reused by every card type (Grid/Fresh/Table/Mobile) instead of duplicating markup.
+  const renderScoreBreakdown = (item: any, pos: 'card' | 'inline' | 'mobile' = 'card') => {
+    if (scoreBreakdownFor !== item.url || !item.scoreBreakdown) return null;
+    const b = item.scoreBreakdown;
+    const rows: [string, number, string][] = [
+      ['Price', b.price, 'bg-accent-light'],
+      ['Fresh', b.freshness, 'bg-green-400'],
+      ['Demand', b.demand, 'bg-red-400'],
+    ];
+    return (
+      <div
+        className={`absolute z-40 w-44 bg-void border border-line2 rounded-lg p-3 shadow-2xl ${
+          pos === 'card' ? 'top-11 left-3' : pos === 'mobile' ? 'top-16 left-2' : 'top-6 right-0'
+        }`}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
+      >
+        <div className="text-[9px] font-bold text-inkfaint uppercase mb-2 tracking-wider">Why {item.hunterScore}</div>
+        {rows.map(([label, val, color]) => (
+          <div key={label} className="grid gap-1.5 items-center mb-1.5 last:mb-0" style={{ gridTemplateColumns: '38px 1fr 22px' }}>
+            <span className="text-[9px] text-inkfaint">{label}</span>
+            <div className="h-1 bg-line rounded-full overflow-hidden"><div className={`h-full ${color}`} style={{ width: `${val * 10}%` }} /></div>
+            <span className="text-[9px] text-ink2 text-right">{val}</span>
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  // Per-item price sparkline — built from the same history_items record that already
+  // feeds the price-drop ribbon and the per-search Intel chart, just re-sliced per URL.
+  const renderSparkline = (url: string) => {
+    const hist = history[url];
+    if (!hist || !hist.priceDrops || hist.priceDrops.length === 0) return null;
+    const points = [hist.firstPrice, ...hist.priceDrops.map(d => d.new)].filter((p, i, arr) => i === 0 || p !== arr[i - 1]);
+    if (points.length < 2) return null;
+    const recent = points.slice(-6);
+    const max = Math.max(...recent);
+    const min = Math.min(...recent);
+    const range = max - min || 1;
+    const pct = ((recent[recent.length - 1] - recent[0]) / recent[0]) * 100;
+    return (
+      <div className="flex items-center gap-1.5">
+        <div className="flex items-end gap-[2px] h-4">
+          {recent.map((p, i) => (
+            <div
+              key={i}
+              className={`w-1 rounded-sm ${i === recent.length - 1 && pct < 0 ? 'bg-green-400' : 'bg-line2'}`}
+              style={{ height: `${Math.max(15, ((p - min) / range) * 100)}%` }}
+            />
+          ))}
+        </div>
+        <span className={`text-[10px] font-mono ${pct < 0 ? 'text-green-400' : pct > 0 ? 'text-red-400' : 'text-inkfaint'}`}>
+          {pct === 0 ? '—' : `${pct > 0 ? '+' : ''}${pct.toFixed(0)}%`}
+        </span>
+      </div>
+    );
   };
 
   const scoredItems = useMemo(
@@ -2070,7 +2237,52 @@ const calculateMarketStatus = (prices: number[]) => {
             >
                 <Menu size={24} />
             </button>
-            <h1 className="text-lg font-display font-bold text-transparent bg-clip-text bg-gradient-to-r from-accent-light to-accent-dark">Hunter X</h1>
+            <h1 className="text-lg font-display font-bold text-transparent bg-clip-text bg-gradient-to-r from-accent-light to-accent-dark flex-1">Hunter X</h1>
+            <button
+                onClick={() => setShowMobileActions(true)}
+                className="text-ink2 hover:text-white p-1"
+                title="Quick actions"
+            >
+                <Command size={19} />
+            </button>
+            <div className="relative">
+                <button
+                    onClick={() => setShowNotifCenter(v => { if (!v) markAllNotifsRead(); return !v; })}
+                    className="text-ink2 hover:text-white p-1 relative"
+                    title="Notifications"
+                >
+                    <Bell size={20} />
+                    {unreadNotifCount > 0 && <span className="absolute top-0 right-0 w-2.5 h-2.5 rounded-full bg-red-500 border-2 border-panel" />}
+                </button>
+                {showNotifCenter && (
+                    <>
+                        <div className="fixed inset-0 z-40" onClick={() => setShowNotifCenter(false)} />
+                        <div className="absolute right-0 top-full mt-2 w-72 max-h-96 overflow-y-auto bg-panel border border-line rounded-xl shadow-2xl z-50">
+                            <div className="px-4 py-3 border-b border-line flex items-center justify-between sticky top-0 bg-panel">
+                                <span className="text-sm font-bold text-white">Notifications</span>
+                                {notifications.length > 0 && (
+                                    <button onClick={() => setNotifications([])} className="text-[10px] text-inkfaint hover:text-red-400 uppercase font-bold tracking-wider">Clear all</button>
+                                )}
+                            </div>
+                            {notifications.length === 0 ? (
+                                <div className="text-center text-inkfaint text-xs py-10 px-4">No notifications yet.</div>
+                            ) : (
+                                notifications.map(n => (
+                                    <div key={n.id} className="flex gap-3 px-4 py-3 border-b border-line last:border-b-0">
+                                        <div className={`w-1.5 h-1.5 rounded-full mt-1.5 flex-shrink-0 ${
+                                            n.type === 'drop' ? 'bg-green-400' : n.type === 'error' ? 'bg-red-500' : n.type === 'new' ? 'bg-accent-light' : 'bg-inkfaint'
+                                        }`} />
+                                        <div className="min-w-0">
+                                            <div className="text-xs text-ink2 leading-snug">{n.title}</div>
+                                            <div className="text-[10px] text-inkfaint mt-0.5">{n.sub} · {getRelativeTime(n.ts)}</div>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </>
+                )}
+            </div>
         </div>
 
         {isMobile ? (
@@ -2314,6 +2526,13 @@ const calculateMarketStatus = (prices: number[]) => {
                 <span className="text-xs font-bold text-ink flex-shrink-0">{mobileSelectedUrls.size} selected</span>
                 <div className="flex gap-2 ml-auto">
                   <button
+                    onClick={() => setCompareItems(mobileResults.filter(i => mobileSelectedUrls.has(i.url)))}
+                    disabled={mobileSelectedUrls.size < 2 || mobileSelectedUrls.size > 4}
+                    className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-accent text-white disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1"
+                  >
+                    ⚖️ Compare
+                  </button>
+                  <button
                     onClick={() => {
                       const items = mobileResults.filter(i => mobileSelectedUrls.has(i.url));
                       bulkPin(items);
@@ -2385,14 +2604,18 @@ const calculateMarketStatus = (prices: number[]) => {
                         {mobileSelectedUrls.has(item.url) && <span className="text-xs font-bold">✓</span>}
                       </div>
                     ) : (
-                      <div className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shadow-lg z-10 ${
+                      <button
+                        type="button"
+                        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setScoreBreakdownFor(v => v === item.url ? null : item.url); }}
+                        className={`absolute top-2 left-2 w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shadow-lg z-10 cursor-pointer ${
                         item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
                         item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
                         'bg-yellow-500 text-black'
                       }`}>
                         {item.hunterScore}
-                      </div>
+                      </button>
                     )}
+                    {renderScoreBreakdown(item, 'mobile')}
                     {item.hasPriceDrop && (
                       <div className="absolute top-9 -left-1 z-10 bg-green-500 text-black text-[9px] font-bold px-2 py-0.5 rounded-r shadow-lg">
                         -{item.dropAmount}€
@@ -2419,6 +2642,7 @@ const calculateMarketStatus = (prices: number[]) => {
                           <span className="truncate">👤 {item.sellerName} ({item.sellerRating}★)</span>
                         )}
                       </div>
+                      {renderSparkline(item.url)}
                     </div>
                     {!mobileBulkMode && (
                       <>
@@ -2599,6 +2823,62 @@ const calculateMarketStatus = (prices: number[]) => {
 
       {/* Vertical Divider */}
       <div className="h-4 w-px bg-line mx-1"></div>
+
+      {/* COMMAND PALETTE TRIGGER */}
+      <button
+        onClick={() => { setPaletteQuery(''); setPaletteIndex(0); setShowCommandPalette(true); }}
+        className="hidden sm:flex items-center gap-1.5 px-2 py-1 text-inkfaint hover:text-white hover:bg-line rounded transition text-[10px] font-mono border border-line2"
+        title="Command palette"
+      >
+        <Command size={11} /> K
+      </button>
+
+      {/* NOTIFICATION CENTER */}
+      <div className="relative">
+        <button
+          onClick={() => {
+            setShowNotifCenter(v => {
+              if (!v) markAllNotifsRead();
+              return !v;
+            });
+          }}
+          className="p-1.5 text-inksoft hover:text-white hover:bg-line rounded transition relative"
+          title="Notifications"
+        >
+          <Bell size={16} />
+          {unreadNotifCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 border-2 border-void" />
+          )}
+        </button>
+        {showNotifCenter && (
+          <>
+            <div className="fixed inset-0 z-40" onClick={() => setShowNotifCenter(false)} />
+            <div className="absolute right-0 top-full mt-2 w-80 max-h-96 overflow-y-auto bg-panel border border-line rounded-xl shadow-2xl z-50">
+              <div className="px-4 py-3 border-b border-line flex items-center justify-between sticky top-0 bg-panel">
+                <span className="text-sm font-bold text-white">Notifications</span>
+                {notifications.length > 0 && (
+                  <button onClick={() => setNotifications([])} className="text-[10px] text-inkfaint hover:text-red-400 uppercase font-bold tracking-wider">Clear all</button>
+                )}
+              </div>
+              {notifications.length === 0 ? (
+                <div className="text-center text-inkfaint text-xs py-10 px-4">No notifications yet. Scans, price drops, and errors will show up here.</div>
+              ) : (
+                notifications.map(n => (
+                  <div key={n.id} className="flex gap-3 px-4 py-3 border-b border-line last:border-b-0 hover:bg-line/30">
+                    <div className={`w-1.5 h-1.5 rounded-full mt-1.5 flex-shrink-0 ${
+                      n.type === 'drop' ? 'bg-green-400' : n.type === 'error' ? 'bg-red-500' : n.type === 'new' ? 'bg-accent-light' : 'bg-inkfaint'
+                    }`} />
+                    <div className="min-w-0">
+                      <div className="text-xs text-ink2 leading-snug">{n.title}</div>
+                      <div className="text-[10px] text-inkfaint mt-0.5">{n.sub} · {getRelativeTime(n.ts)}</div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        )}
+      </div>
 
       {/* SETTINGS */}
       <button
@@ -2920,6 +3200,14 @@ const calculateMarketStatus = (prices: number[]) => {
             <span className="text-xs font-bold text-ink">{selectedUrls.size} selected</span>
             <div className="flex items-center gap-2 ml-auto">
               <button
+                onClick={() => setCompareItems(sortedItems.filter(i => selectedUrls.has(i.url)))}
+                disabled={selectedUrls.size < 2 || selectedUrls.size > 4}
+                title={selectedUrls.size < 2 ? 'Select at least 2 items' : selectedUrls.size > 4 ? 'Compare works best with up to 4 items' : ''}
+                className="text-xs font-bold px-3 py-1.5 rounded-lg bg-accent text-white hover:opacity-90 transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
+              >
+                <Scale size={12} /> Compare
+              </button>
+              <button
                 onClick={() => {
                   const items = sortedItems.filter(i => selectedUrls.has(i.url));
                   bulkPin(items);
@@ -2984,7 +3272,17 @@ const calculateMarketStatus = (prices: number[]) => {
                                               <img src={w.image} className="w-full h-full object-cover"/>
                                           </div>
                                           <div className="flex-1 min-w-0">
-                                              <div className="text-xs font-semibold text-ink truncate">{w.title}</div>
+                                              <div className="flex items-start justify-between gap-2">
+                                                  <div className="text-xs font-semibold text-ink truncate">{w.title}</div>
+                                                  {w.tag && (
+                                                      <span
+                                                          className="text-[9px] font-bold px-1.5 py-0.5 rounded-full flex-shrink-0"
+                                                          style={{ background: `hsla(${tagHue(w.tag)}, 65%, 45%, .18)`, color: `hsl(${tagHue(w.tag)}, 65%, 65%)` }}
+                                                      >
+                                                          {w.tag}
+                                                      </span>
+                                                  )}
+                                              </div>
                                               <div className="flex items-center gap-2 mt-1">
                                                   <div className="text-green-400 font-bold text-sm">{w.price}</div>
                                                   {watchlistStatus[w.url] === 'reserved' && (
@@ -3002,6 +3300,22 @@ const calculateMarketStatus = (prices: number[]) => {
                                                   <button onClick={()=>{ db.removeWatchlistItem(w.url); setWatchlist(l => l.filter(x => x.url !== w.url)); }} className="text-[10px] text-red-500 hover:text-red-400 px-2">✕</button>
                                               </div>
                                           </div>
+                                      </div>
+                                      <div className="flex items-center gap-2 mt-2 pt-2 border-t border-line">
+                                          <input
+                                              defaultValue={w.tag || ''}
+                                              placeholder="+ tag"
+                                              maxLength={16}
+                                              onBlur={(e) => { if (e.target.value !== (w.tag || '')) updateWatchlistMeta(w.url, { tag: e.target.value.trim() }); }}
+                                              className="w-16 flex-shrink-0 bg-transparent border border-dashed border-line2 rounded px-1.5 py-1 text-[10px] text-ink2 placeholder-inkfaint focus:outline-none focus:border-accent"
+                                          />
+                                          <input
+                                              defaultValue={w.note || ''}
+                                              placeholder="Add a note…"
+                                              maxLength={140}
+                                              onBlur={(e) => { if (e.target.value !== (w.note || '')) updateWatchlistMeta(w.url, { note: e.target.value }); }}
+                                              className="flex-1 min-w-0 bg-transparent border border-dashed border-line2 rounded px-2 py-1 text-[10px] italic text-inksoft placeholder-inkfaint focus:outline-none focus:border-accent focus:not-italic"
+                                          />
                                       </div>
                                   </div>
                               ))}
@@ -3606,7 +3920,16 @@ const calculateMarketStatus = (prices: number[]) => {
                                             )}
                                             <span className={`text-lg font-bold ${item.is_reserved ? 'text-purple-400' : 'text-green-400'}`}>{item.price}</span>
                                         </div>
-                                        <span className="text-xs text-inksoft font-mono">Score: {item.hunterScore}</span>
+                                        <span className="relative">
+                                            <button
+                                                type="button"
+                                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setScoreBreakdownFor(v => v === item.url ? null : item.url); }}
+                                                className="text-xs text-inksoft font-mono hover:text-white transition"
+                                            >
+                                                Score: {item.hunterScore}
+                                            </button>
+                                            {renderScoreBreakdown(item, 'inline')}
+                                        </span>
                                    </div>
                                    <div className="flex justify-between items-center border-t border-line pt-3 text-xs text-inkfaint font-mono">
                                         <div className="flex space-x-3">
@@ -3614,6 +3937,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                             <span className="flex items-center space-x-1"><span>❤️</span><span>{item.likes}</span></span>
                                         </div>
                                    </div>
+                                   {renderSparkline(item.url) && <div className="pt-2">{renderSparkline(item.url)}</div>}
                                </div>
                            </a>
                         </div>
@@ -3679,12 +4003,18 @@ const calculateMarketStatus = (prices: number[]) => {
                                 )}
                                 {/* UPDATED COLOR LOGIC FOR 0-10 SCORE */}
                                 <td className="p-3">
-                                    <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ${
-                                        item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
-                                        item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
-                                        'bg-yellow-500 text-black'
-                                    }`}>
-                                        {item.hunterScore}
+                                    <div className="relative inline-block">
+                                        <button
+                                            type="button"
+                                            onClick={(e) => { e.stopPropagation(); setScoreBreakdownFor(v => v === item.url ? null : item.url); }}
+                                            className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer ${
+                                            item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
+                                            item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
+                                            'bg-yellow-500 text-black'
+                                        }`}>
+                                            {item.hunterScore}
+                                        </button>
+                                        {renderScoreBreakdown(item, 'inline')}
                                     </div>
                                 </td>
                                 <td className="p-3"><div className="w-12 h-12 bg-void rounded overflow-hidden">{item.image && <img src={item.image} className="w-full h-full object-cover"/>}</div></td>
@@ -3790,14 +4120,18 @@ const calculateMarketStatus = (prices: number[]) => {
                                 {selectedUrls.has(item.url) && <span className="text-sm font-bold">✓</span>}
                             </div>
                         ) : (
-                            <div className={`absolute top-3 left-3 w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shadow-lg z-20 ${
+                            <button
+                                type="button"
+                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); setScoreBreakdownFor(v => v === item.url ? null : item.url); }}
+                                className={`absolute top-3 left-3 w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shadow-lg z-20 cursor-pointer ${
                                 item.hunterScore >= 7.5 ? 'bg-green-500 text-black' :
                                 item.hunterScore <= 3.0 ? 'bg-red-500 text-white' :
                                 'bg-yellow-500 text-black'
                             }`}>
                                 {item.hunterScore}
-                            </div>
+                            </button>
                         )}
+                        {renderScoreBreakdown(item)}
 
                         {/* PRICE-DROP RIBBON */}
                         {item.hasPriceDrop && (
@@ -3836,6 +4170,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                 </div>
                                 <span className="text-amber-500 font-bold">{item.minutes_ago < 60 ? '🔥 NEW' : ''}</span>
                             </div>
+                            {renderSparkline(item.url) && <div className="pt-2">{renderSparkline(item.url)}</div>}
                         </div>
                     </a>
                  </div>
@@ -3862,6 +4197,166 @@ const calculateMarketStatus = (prices: number[]) => {
         </div>
           </>
         )}
+
+          {/* Click-outside layer for the score breakdown popover (rendered inline per-card) */}
+          {scoreBreakdownFor && (
+            <div className="fixed inset-0 z-30" onClick={() => setScoreBreakdownFor(null)} />
+          )}
+
+          {/* === COMPARE MODE === */}
+          {compareItems && compareItems.length > 0 && (() => {
+            const cleanPrice = (it: any) => it.cleanPrice ?? parseFloat((it.price || '0').replace(/[^0-9,.]/g, '').replace(',', '.') || '0');
+            const bestIdx = (values: number[], higherIsBetter: boolean) => {
+              const valid = values.map((v, i) => [v, i] as const).filter(([v]) => !isNaN(v));
+              if (valid.length === 0) return -1;
+              return valid.reduce((best, cur) => (higherIsBetter ? cur[0] > best[0] : cur[0] < best[0]) ? cur : best)[1];
+            };
+            const prices = compareItems.map(cleanPrice);
+            const scores = compareItems.map(i => i.hunterScore ?? 0);
+            const views = compareItems.map(i => i.views ?? 0);
+            const likes = compareItems.map(i => i.likes ?? 0);
+            const ratings = compareItems.map(i => i.sellerRating ?? 0);
+            const ages = compareItems.map(i => i.minutes_ago === 999999 ? Infinity : (i.minutes_ago ?? Infinity));
+            const winners = {
+              price: bestIdx(prices, false),
+              score: bestIdx(scores, true),
+              views: bestIdx(views, true),
+              likes: bestIdx(likes, true),
+              rating: bestIdx(ratings, true),
+              age: bestIdx(ages, false),
+            };
+            const cell = (idx: number, winnerIdx: number, content: any) => (
+              <td className={`p-3 text-center ${idx === winnerIdx ? 'text-green-400 font-bold' : 'text-ink2'}`}>{content}</td>
+            );
+            return (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 sm:p-10 animate-fade-in" onClick={() => setCompareItems(null)}>
+                <div className="bg-void w-full max-w-3xl rounded-2xl border border-line shadow-2xl overflow-hidden animate-pop-in max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
+                  <div className="bg-panel p-5 border-b border-line flex justify-between items-center flex-shrink-0">
+                    <h3 className="text-lg font-bold text-white flex items-center gap-2"><Scale size={18} /> Compare {compareItems.length} items</h3>
+                    <button onClick={() => setCompareItems(null)} className="bg-line hover:bg-line2 text-white px-3 py-1.5 rounded-lg text-sm font-bold transition">Close ✕</button>
+                  </div>
+                  <div className="overflow-auto p-5">
+                    <table className="w-full text-sm border-collapse min-w-[480px]">
+                      <thead>
+                        <tr>
+                          <td className="p-3"></td>
+                          {compareItems.map((it, idx) => (
+                            <td key={idx} className="p-3 text-center">
+                              <div className="w-16 h-16 mx-auto bg-panel rounded-lg overflow-hidden mb-2">
+                                {it.image ? <img src={it.image} className="w-full h-full object-cover" /> : null}
+                              </div>
+                              <div className="text-[11px] text-ink2 line-clamp-2 leading-tight" title={it.title}>{it.title}</div>
+                            </td>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        <tr><td className="p-3 text-xs font-bold text-inkfaint uppercase">Price</td>{compareItems.map((it, idx) => cell(idx, winners.price, it.price))}</tr>
+                        <tr><td className="p-3 text-xs font-bold text-inkfaint uppercase">Score</td>{compareItems.map((it, idx) => cell(idx, winners.score, it.hunterScore))}</tr>
+                        <tr><td className="p-3 text-xs font-bold text-inkfaint uppercase">Views</td>{compareItems.map((it, idx) => cell(idx, winners.views, it.views ?? 0))}</tr>
+                        <tr><td className="p-3 text-xs font-bold text-inkfaint uppercase">Likes</td>{compareItems.map((it, idx) => cell(idx, winners.likes, it.likes ?? 0))}</tr>
+                        <tr><td className="p-3 text-xs font-bold text-inkfaint uppercase">Seller</td>{compareItems.map((it, idx) => cell(idx, winners.rating, `${it.sellerRating ?? 0}★ (${it.sellerReviews ?? 0})`))}</tr>
+                        <tr><td className="p-3 text-xs font-bold text-inkfaint uppercase">Listed</td>{compareItems.map((it, idx) => cell(idx, winners.age, getDynamicTimeAgo(it)))}</tr>
+                        <tr>
+                          <td className="p-3"></td>
+                          {compareItems.map((it, idx) => (
+                            <td key={idx} className="p-3 text-center">
+                              <a href={it.url} target="_blank" onClick={() => markAsVisited(it.url)} className="text-xs font-bold text-accent-light hover:underline">Open →</a>
+                            </td>
+                          ))}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* === COMMAND PALETTE (desktop ⌘K) === */}
+          {showCommandPalette && (() => {
+            const actions = [
+              ...searchTabs.map(t => ({ id: `tab-${t.id}`, icon: '🔎', label: `Go to "${t.keyword || t.name}"`, run: () => { setActiveTabId(t.id); setGeneralView(null); } })),
+              { id: 'new-search', icon: '➕', label: 'New Search', run: () => handleAddTab() },
+              { id: 'scan-now', icon: '⚡', label: 'Scan current tab now', run: () => runScan() },
+              { id: 'scan-all', icon: '⚡', label: 'Scan all tabs now', run: () => searchTabs.forEach(t => setScanQueue(prev => prev.includes(t.id) ? prev : [...prev, t.id])) },
+              { id: 'board', icon: '📌', label: 'Open Board', run: () => setGeneralView('board') },
+              { id: 'history', icon: '🕘', label: 'Open History', run: () => setGeneralView('history') },
+              { id: 'settings', icon: '⚙️', label: 'Open Settings', run: () => setShowSettings(true) },
+              { id: 'toggle-reserved', icon: '🔒', label: `${showReserved ? 'Hide' : 'Show'} Reserved filter`, run: () => setShowReserved((v: boolean) => !v) },
+              { id: 'toggle-good', icon: '🎯', label: `${showGoodOnly ? 'Hide' : 'Show'} Good Scores only`, run: () => setShowGoodOnly((v: boolean) => !v) },
+              { id: 'clear-results', icon: '🗑️', label: 'Clear current results', run: () => handleClearResults() },
+            ];
+            const filtered = paletteQuery.trim()
+              ? actions.filter(a => a.label.toLowerCase().includes(paletteQuery.trim().toLowerCase()))
+              : actions;
+            const runAt = (i: number) => { const a = filtered[i]; if (!a) return; a.run(); setShowCommandPalette(false); };
+            return (
+              <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 backdrop-blur-sm pt-24 px-4 animate-fade-in" onClick={() => setShowCommandPalette(false)}>
+                <div className="bg-void w-full max-w-lg rounded-xl border border-accent shadow-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex items-center gap-3 px-4 py-3 border-b border-line">
+                    <Search size={16} className="text-inkfaint flex-shrink-0" />
+                    <input
+                      autoFocus
+                      value={paletteQuery}
+                      onChange={(e) => { setPaletteQuery(e.target.value); setPaletteIndex(0); }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') { e.preventDefault(); setPaletteIndex(i => Math.min(i + 1, filtered.length - 1)); }
+                        else if (e.key === 'ArrowUp') { e.preventDefault(); setPaletteIndex(i => Math.max(i - 1, 0)); }
+                        else if (e.key === 'Enter') { e.preventDefault(); runAt(paletteIndex); }
+                      }}
+                      placeholder="Type a command…"
+                      className="flex-1 bg-transparent text-sm text-white placeholder-inkfaint focus:outline-none"
+                    />
+                    <span className="text-[10px] text-inkfaint border border-line2 rounded px-1.5 py-0.5 flex-shrink-0">ESC</span>
+                  </div>
+                  <div className="max-h-80 overflow-y-auto py-1">
+                    {filtered.length === 0 ? (
+                      <div className="text-center text-inkfaint text-xs py-8">No matching commands.</div>
+                    ) : filtered.map((a, i) => (
+                      <button
+                        key={a.id}
+                        onMouseEnter={() => setPaletteIndex(i)}
+                        onClick={() => runAt(i)}
+                        className={`w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left text-sm transition ${
+                          i === paletteIndex ? 'bg-accent/15 text-white' : 'text-inksoft hover:bg-line/40'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5"><span>{a.icon}</span>{a.label}</span>
+                        {i === paletteIndex && <span className="text-[10px] text-inkfaint border border-line2 rounded px-1.5 py-0.5">↵</span>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* === MOBILE ACTION SHEET (⌘K equivalent for touch) === */}
+          {showMobileActions && (() => {
+            const actions = [
+              { id: 'new-search', icon: '➕', label: 'Clear & start new search', run: () => { setMobileKeyword(''); setMobileResults([]); } },
+              { id: 'settings', icon: '⚙️', label: 'Open Settings', run: () => setShowSettings(true) },
+              { id: 'reserved-only', icon: '🔒', label: `${mobileReservedOnly ? 'Hide' : 'Show'} Reserved only`, run: () => setMobileReservedOnly((v: boolean) => !v) },
+              { id: 'select', icon: '☑️', label: mobileBulkMode ? 'Exit select mode' : 'Select items', run: () => { setMobileBulkMode(v => !v); setMobileSelectedUrls(new Set()); } },
+            ];
+            return (
+              <div className="fixed inset-0 z-50 flex items-end bg-black/70 backdrop-blur-sm animate-fade-in" onClick={() => setShowMobileActions(false)}>
+                <div className="bg-void w-full rounded-t-2xl border-t border-line shadow-2xl pb-6 animate-pop-in" onClick={(e) => e.stopPropagation()}>
+                  <div className="w-10 h-1 bg-line2 rounded-full mx-auto my-3" />
+                  {actions.map(a => (
+                    <button
+                      key={a.id}
+                      onClick={() => { a.run(); setShowMobileActions(false); }}
+                      className="w-full flex items-center gap-3 px-5 py-3.5 text-left text-sm text-ink2 active:bg-line/40"
+                    >
+                      <span className="text-lg">{a.icon}</span>{a.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* === QUICK-LOOK MODAL === */}
           {/* Shared by desktop and mobile — clicking a card opens this instead of
