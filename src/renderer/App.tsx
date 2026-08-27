@@ -336,6 +336,9 @@ const currentSearchTab = searchTabs.find(t => t.id === activeTabId) || searchTab
 // 🌉 BRIDGE: This makes the rest of your UI work without rewriting everything
 // Default to 'grid' if the tab doesn't have a mode set yet
 const activeTab = currentSearchTab.viewMode || 'grid';
+// Board and History are global (one watchlist, one history store — not scoped to any
+// search tab), so they live outside the per-tab viewMode instead of being one of its options.
+const [generalView, setGeneralView] = useState<'board' | 'history' | null>(null);
 // --- SCAN QUEUE STATE ---
 const [scanQueue, setScanQueue] = useState<string[]>([]); // Array of tab IDs to scan
 const [currentlyScanning, setCurrentlyScanning] = useState<string | null>(null); // Which tab is scanning now
@@ -530,7 +533,8 @@ useEffect(() => {
 }, [scanQueue, queueProcessing, loading]);
 
 const handleViewChange = (mode: SearchTab['viewMode']) => {
-  setSearchTabs(tabs => tabs.map(t => 
+  setGeneralView(null); // switching to a per-search view exits Board/History
+  setSearchTabs(tabs => tabs.map(t =>
     t.id === activeTabId ? { ...t, viewMode: mode } : t
   ));
 };
@@ -2412,6 +2416,32 @@ const calculateMarketStatus = (prices: number[]) => {
       {/* Vertical Divider */}
       <div className="h-4 w-px bg-line mx-1"></div>
 
+      {/* GENERAL — Board & History are global (one watchlist, one history store),
+          not scoped to whichever search tab happens to be active */}
+      <div className="flex items-center gap-1">
+        <button
+          onClick={() => setGeneralView(v => v === 'board' ? null : 'board')}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold transition ${
+            generalView === 'board' ? 'bg-pink-600 text-white' : 'text-inksoft hover:text-white hover:bg-line'
+          }`}
+          title="Board (all searches)"
+        >
+          <Pin size={12} /> Board
+        </button>
+        <button
+          onClick={() => setGeneralView(v => v === 'history' ? null : 'history')}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold transition ${
+            generalView === 'history' ? 'bg-teal-600 text-white' : 'text-inksoft hover:text-white hover:bg-line'
+          }`}
+          title="History (all searches)"
+        >
+          <History size={12} /> History
+        </button>
+      </div>
+
+      {/* Vertical Divider */}
+      <div className="h-4 w-px bg-line mx-1"></div>
+
       {/* SETTINGS */}
       <button
         onClick={() => setShowSettings(true)}
@@ -2586,7 +2616,9 @@ const calculateMarketStatus = (prices: number[]) => {
 </div>
 </div>
 
-        {/* RESULTS HEADER + COMMAND BAR — merged into one chrome block */}
+        {/* RESULTS HEADER + COMMAND BAR — merged into one chrome block. Hidden while
+            viewing a General (Board/History) section, since those have their own headers. */}
+        {!generalView && (
         <div className="bg-panel border-b border-line shadow-md z-10">
         <div className="p-4 sm:px-6 sm:pt-4 sm:pb-3 flex flex-col gap-3 sm:flex-row sm:justify-between sm:items-center">
           <div className="flex items-center gap-4">
@@ -2615,8 +2647,6 @@ const calculateMarketStatus = (prices: number[]) => {
             <button onClick={() => handleViewChange('grid')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'grid' ? 'bg-line text-white' : 'text-inksoft hover:text-white'}`}>Grid</button>
             <button onClick={() => handleViewChange('table')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'table' ? 'bg-line text-white' : 'text-inksoft hover:text-white'}`}>Table</button>
             <button onClick={() => handleViewChange('fresh')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1.5 ${activeTab === 'fresh' ? 'bg-amber-600 text-white' : 'text-amber-500 hover:text-white'}`}><Zap size={14} /> Fresh</button>
-            <button onClick={() => handleViewChange('kanban')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1.5 ${activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'text-inksoft hover:text-white'}`}><Pin size={14} /> Board</button>
-            <button onClick={() => handleViewChange('history')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition flex items-center gap-1.5 ${activeTab === 'history' ? 'bg-teal-600 text-white' : 'text-inksoft hover:text-white'}`}><History size={14} /> History</button>
             <button onClick={() => handleViewChange('intel')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'intel' ? 'bg-purple-600 text-white' : 'text-inksoft hover:text-white'}`}>Intel</button>
             <button onClick={() => handleViewChange('visuals')} className={`flex-shrink-0 whitespace-nowrap px-4 py-2 rounded-md text-sm font-semibold transition ${activeTab === 'visuals' ? 'bg-accent text-white' : 'text-inksoft hover:text-white'}`}>Visuals</button>
           </div>
@@ -2713,11 +2743,12 @@ const calculateMarketStatus = (prices: number[]) => {
             </div>
         )}
         </div>
+        )}
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 scrollbar-thin scrollbar-thumb-line scrollbar-track-transparent">
           
-          {/* === KANBAN TAB === */}
-          {activeTab === 'kanban' && (
+          {/* === BOARD (GENERAL) === */}
+          {generalView === 'board' && (
               <div className="grid grid-cols-3 gap-6 h-full">
                   {['inbox', 'negotiating', 'bought'].map(status => (
                       <div key={status} className="bg-panel rounded-xl border border-line flex flex-col h-full overflow-hidden">
@@ -2764,8 +2795,8 @@ const calculateMarketStatus = (prices: number[]) => {
               </div>
           )}
 
-  {/* === HYBRID HISTORY TAB (FOLDERS + GHOSTS) === */}
-          {activeTab === 'history' && (
+  {/* === HISTORY (GENERAL, FOLDERS + GHOSTS) === */}
+          {generalView === 'history' && (
               <div className="flex h-full gap-6">
                   {/* LEFT: FOLDER SIDEBAR */}
                   <div className="w-64 bg-panel rounded-xl border border-line flex flex-col overflow-hidden">
@@ -2927,7 +2958,7 @@ const calculateMarketStatus = (prices: number[]) => {
           )}
 
           {/* === SMART INTEL TAB === */}
-        {activeTab === 'intel' && marketStats && (
+        {!generalView && activeTab === 'intel' && marketStats && (
   <div className="space-y-6">
     
     {/* MARKET STATUS HEADER */}
@@ -3260,7 +3291,7 @@ const calculateMarketStatus = (prices: number[]) => {
 )}
 
           {/* === FRESH TAB === */}
-          {activeTab === 'fresh' && (
+          {!generalView && activeTab === 'fresh' && (
              <div className="space-y-4">
                  {searchMode !== 'newest' && (
                      <div className="bg-amber-900/30 border border-amber-600/50 p-4 rounded-xl flex items-center justify-between">
@@ -3337,7 +3368,7 @@ const calculateMarketStatus = (prices: number[]) => {
           )}
 
           {/* === GRID / TABLE VIEWS === */}
-          {(activeTab === 'grid' || activeTab === 'table') && (
+          {!generalView && (activeTab === 'grid' || activeTab === 'table') && (
             <div className={activeTab === 'grid' ? "grid grid-cols-1 md:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6" : "bg-panel rounded-xl border border-line overflow-hidden overflow-x-auto"}>
               
               {activeTab === 'table' && (
@@ -3471,7 +3502,7 @@ const calculateMarketStatus = (prices: number[]) => {
           )}
 
           {/* === NEW PRO VISUALS TAB (FIXED LAYOUT) === */}
-          {activeTab === 'visuals' && marketStats && (
+          {!generalView && activeTab === 'visuals' && marketStats && (
              <Suspense fallback={<div className="h-full min-h-[400px] flex items-center justify-center text-line2 text-sm">Loading visuals…</div>}>
                  <VisualsPanel marketStats={marketStats} filteredItems={filteredItems} />
              </Suspense>
