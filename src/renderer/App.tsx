@@ -1241,8 +1241,13 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
               views: item.views,
               likes: item.likes,
           };
+          // Payload must use ONLY real watchlist columns (snake_case) — Supabase's
+          // upsert rejects the whole request if any key doesn't match a column, so
+          // the old version here (which also spread the camelCase fields alongside
+          // their snake_case duplicates) was silently failing every single pin.
           db.upsertWatchlistItem({
-            ...newItem, added_at: newItem.addedAt,
+            url: newItem.url, title: newItem.title, price: newItem.price, image: newItem.image,
+            status: newItem.status, added_at: newItem.addedAt,
             hunter_score: newItem.hunterScore, seller_rating: newItem.sellerRating,
             seller_reviews: newItem.sellerReviews, views: newItem.views, likes: newItem.likes,
           } as any);
