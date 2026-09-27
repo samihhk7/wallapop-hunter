@@ -116,25 +116,23 @@ export async function saveSearchTabs(tabs: SearchTab[]): Promise<void> {
   const { error } = await supabase
     .from('search_tabs')
     .upsert(rows, { onConflict: 'user_id,tab_id' });
-  if (error) { console.error('saveSearchTabs', error); return; }
+  if (error) console.error('saveSearchTabs', error);
+  // No delete-orphans step here on purpose: diffing against whatever tab list
+  // happens to be in THIS save call is unsafe with more than one browser tab/window
+  // of the app open — an older window's stale (shorter) local list would delete
+  // tabs a newer window just opened. Deletions are explicit only, via
+  // deleteSearchTab(), fired when the user actually closes a tab.
+}
 
-  // Delete tabs that were removed (not in the current list). Guarded against ever
-  // running with an empty/failed payload: an empty `keepIds` turns the `.not(...in...)`
-  // filter into a vacuous "not in ()", which PostgREST/Postgres treats as true for
-  // every row — i.e. it would delete ALL of this user's tabs. That's exactly what
-  // happens if tabs ever load back empty on a slow/failed request right after page
-  // load, since the app's local state then falls back to one blank default tab and
-  // this function gets called with just that. The app also never legitimately calls
-  // this with zero tabs (closing the last tab is blocked in the UI), so skipping the
-  // delete step whenever the list is empty is always safe.
-  const keepIds = tabs.map(t => t.tab_id).filter(Boolean);
-  if (keepIds.length === 0) return;
-  const { error: deleteError } = await supabase
+export async function deleteSearchTab(tabId: string): Promise<void> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return;
+  const { error } = await supabase
     .from('search_tabs')
     .delete()
     .eq('user_id', user.id)
-    .not('tab_id', 'in', `(${keepIds.map(id => `'${id}'`).join(',')})`);
-  if (deleteError) console.error('saveSearchTabs delete', deleteError);
+    .eq('tab_id', tabId);
+  if (error) console.error('deleteSearchTab', error);
 }
 
 // ─── HISTORY ────────────────────────────────────────────────

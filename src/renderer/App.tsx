@@ -698,6 +698,7 @@ const handleCloseTab = (id: string) => {
   if (activeTabId === id) {
     setActiveTabId(filtered[0].id);
   }
+  db.deleteSearchTab(id);
 };
 
 const handleRenameTab = (id: string, name: string) => {
