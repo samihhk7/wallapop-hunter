@@ -2,7 +2,7 @@
 
 This file exists so that any agent (or human) picking this project up cold — after a
 lost session, on a new machine, whatever — can reconstruct the full picture without
-re-deriving it from scratch. Last updated: 2026-09-28.
+re-deriving it from scratch. Last updated: 2026-11-24.
 
 ## What it is
 
@@ -44,6 +44,16 @@ Not one deploy — three, and they can fail independently. The frontend being up
    (`src/components/auth/AuthScreen.tsx`). Frontend talks to Supabase **directly**
    via `@supabase/supabase-js` (`src/lib/db.ts`) using the anon key + RLS — Railway
    is only in the loop for scraping, not for regular data reads/writes.
+   **Free-tier auto-pause:** Supabase pauses free-tier projects after a period of
+   inactivity. A paused project's hostname stops resolving in DNS entirely (confirmed
+   via an independent DoH query returning NXDOMAIN — not a local network issue), so
+   every Supabase call (including login) fails outright. Data is NOT lost on pause —
+   Supabase's own pause notice says data/backups stay safe and the project is
+   resumable from the dashboard for a long window (our 2026-11-12 pause was
+   resumable until 2027-12-09). Fix: open supabase.com/dashboard → the project will
+   show "Project is paused" → click **Resume project**; takes a minute or two.
+   To stop this recurring: Supabase Pro ($25/mo) removes auto-pausing, same tradeoff
+   as Railway's Hobby plan for the API side.
 
 ### Env vars
 - Frontend (`.env.local`, and set in Vercel project settings):
@@ -142,6 +152,26 @@ All dates are when the fix landed, oldest first.
    entirely; tab deletion is now explicit only — `db.deleteSearchTab(id)` is called
    directly from `handleCloseTab()`, the same pattern `watchlist` and `vault_items`
    already used safely.
+
+6. **Supabase free-tier pause broke login** (2026-11-12 → 2026-11-24, not a code
+   issue) — reported as "website sends me to login page, then says login failed."
+   Root cause: the Supabase project had auto-paused from inactivity, so its hostname
+   (`cjuzfqgdbgctqufznyoy.supabase.co`) stopped resolving in DNS — confirmed via an
+   independent DNS-over-HTTPS query (NXDOMAIN), ruling out a local network issue.
+   Every `supabase.auth.signInWithPassword()` call failed outright (couldn't even
+   reach the server), which the app surfaces as a generic "login failed" and bounces
+   back to the login screen. Not the same failure mode as the Railway billing lapse
+   (incident 4) — a *paused* project still normally resolves and returns a "paused"
+   page; this was a full DNS NXDOMAIN, which is what tipped us off this needed
+   checking in the dashboard rather than assumed deleted. Confirmed via Supabase's
+   own pause screen: data/backups intact, resumable until 2027-12-09. Fixed by
+   clicking **Resume project** in the Supabase dashboard — no code or schema changes
+   needed.
+   **Diagnostic pattern for next time:** if login/search fails with everything
+   looking fine in the code, check DNS resolution of the Supabase project hostname
+   independently (e.g. `curl -s "https://dns.google/resolve?name=<project-ref>.supabase.co&type=A"`)
+   before assuming a code bug — `"Status":3` in that response means NXDOMAIN, i.e.
+   the project is paused or deleted, not a code issue.
 
 ## Known issues not yet fixed
 
