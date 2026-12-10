@@ -135,10 +135,37 @@ export function median(values) {
 export const round5 = (n) => Math.round(n / 5) * 5;
 export const floor5 = (n) => Math.floor(n / 5) * 5;
 
+// ─── Damage in the description ───────────────────────────────
+// Sellers often title a broken phone just "iphone 15 pro" and put "pantalla rota"
+// in the description. Reading only the title filed those as working units — as
+// candidates AND as price comparables (which dragged market prices down).
+const NEGATED = /(sin|nada|ning[uú]n|ninguna|ni|no tiene|no hay|cero|libre de)\s+(\S+\s+){0,2}$/i;
+const DAMAGE = [
+  ['screen', /pantalla\s+(\S+\s+){0,2}(rot[oa]|rajad[oa]|partid[oa]|agrietad[oa]|quebrad[oa]|astillad[oa])|(cristal|t[aá]ctil|display)\s+(rot[oa]|rajad[oa]|partid[oa])|(rot[oa]|rajad[oa])\s+(la\s+)?pantalla|golpe\s+en\s+(la\s+)?pantalla|pantalla\s+con\s+(un\s+|una\s+)?(golpe|raja|grieta|fisura|l[ií]nea)|pantalla\s+(\S+\s+){0,2}(no\s+funciona|no\s+va|en\s+negro|con\s+manchas)/i],
+  ['back', /(parte\s+de\s+atr[aá]s|parte\s+trasera|trasera|tapa\s+trasera|cristal\s+trasero|carcasa)\s+(\S+\s+){0,2}(rot[oa]|rajad[oa]|partid[oa]|golpead[oa])|golpe\s+(por\s+)?(detr[aá]s|atr[aá]s|en\s+la\s+trasera)|cambio\s+de\s+(carcasa|tapa|trasera)/i],
+  ['not working', /\b(no\s+funciona|no\s+enciende|no\s+arranca|no\s+carga|no\s+da\s+imagen|averiad[oa]|para\s+piezas|face\s*id\s+no|sin\s+face\s*id|c[aá]mara\s+(\S+\s+)?no\s+funciona|altavoz\s+no|micro\s+no\s+funciona|wifi\s+no|bluetooth\s+no)/i],
+];
+export function damageIn(text) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const defects = [];
+  for (const [what, re] of DAMAGE) {
+    const m = re.exec(t);
+    if (!m) continue;
+    if (NEGATED.test(t.slice(Math.max(0, m.index - 30), m.index))) continue;
+    defects.push(what);
+  }
+  // Battery health under 80% is a defect too (a battery job before resale)
+  const bat = t.match(/(?:bater[ií]a|salud|health)\D{0,20}?(\d{2,3})\s*%|(\d{2,3})\s*%\s*(?:de\s+)?(?:bater[ií]a|salud)|(\d{2,3})\s+de\s+salud/i);
+  const battery = bat ? Number(bat[1] || bat[2] || bat[3]) : null;
+  return { broken: defects.length > 0, defects, battery: battery && battery <= 100 ? battery : null };
+}
+
 // What a WORKING unit sells for, from comparable listings.
 // comps: [{ price, isReserved }] — working units of the same variant (or model).
-// Asking prices run optimistic; reserved listings are the closest thing Wallapop
-// shows to a real sale price, so with 3+ of them their median wins.
+// Uses the asking-price median (a little under it, to sell within a week).
+// Reserved listings are NOT used as the price: the ones that get reserved fastest
+// are the cheapest, which made every market price too low. They only count as
+// demand (reservedCount).
 export function marketValue(comps, minComparables = 5) {
   const priced = comps.filter(c => c.price > 0);
   if (priced.length < minComparables) return null;
@@ -147,8 +174,7 @@ export function marketValue(comps, minComparables = 5) {
   const kept = priced.filter(c => c.price >= rawMedian * 0.5 && c.price <= rawMedian * 1.8);
   const askingMedian = median(kept.map(c => c.price));
   const reserved = kept.filter(c => c.isReserved);
-  const reservedMedian = reserved.length >= 3 ? median(reserved.map(c => c.price)) : null;
-  const market = reservedMedian ?? askingMedian * 0.95;
+  const market = askingMedian * 0.95;
   const prices = kept.map(c => c.price).sort((a, b) => a - b);
   const q1 = prices[Math.floor(prices.length / 4)], q3 = prices[Math.floor(prices.length * 3 / 4)];
   const spread = askingMedian ? (q3 - q1) / askingMedian : 1;

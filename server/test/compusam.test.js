@@ -1,7 +1,7 @@
 // CompuSam's decision logic. Run with: npm test (from server/)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { productTypeOf, modelAndVariant, isBroken, redFlag, marketValue } from '../compusam/valuation.js';
+import { productTypeOf, modelAndVariant, isBroken, redFlag, marketValue, damageIn } from '../compusam/valuation.js';
 import { diagnose } from '../compusam/repairs.js';
 import { priceDeal, evaluateCounter, firstOfferMessage, shortName } from '../compusam/negotiation.js';
 import { haversineKm, logisticsFor, planRun, nextPickupSlot } from '../compusam/routing.js';
@@ -37,6 +37,15 @@ test('console accessories are filtered; consoles with extras are not', () => {
   assert.equal(isAccessoryListing('iPhone 13 128GB'), false);
 });
 
+test('damage hidden in the description is found', () => {
+  const d = damageIn('90 de salud. Pantalla delantera rota que necesita cambio. Parte de atras poco rota');
+  assert.equal(d.broken, true);
+  assert.deepEqual(d.defects, ['screen', 'back']);
+  assert.equal(d.battery, 90);
+  assert.equal(damageIn('Sin golpes ni rayas, pantalla perfecta, batería al 88%').broken, false);
+  assert.equal(damageIn('sufrió un golpe por detrás, requiere cambio de carcasa').broken, true);
+});
+
 test('broken and red-flag listings', () => {
   assert.equal(isBroken('MacBook Air M1 pantalla rota'), true);
   assert.equal(isBroken('iPhone 13 impecable'), false);
@@ -53,8 +62,8 @@ test('market value prefers reserved listings and needs enough comparables', () =
   assert.equal(v1.market, Math.round(400 * 0.95));
   const withReserved = [...asks, ...[360, 365, 370].map(price => ({ price, isReserved: true }))];
   const v2 = marketValue(withReserved);
-  assert.equal(v2.market, 365);
-  assert.equal(v2.reservedCount, 3);
+  assert.equal(v2.reservedCount, 3, 'reserved listings count as demand');
+  assert.ok(v2.market > 340, 'but do not drag the price down to the cheapest reserved ones');
   // Junk tails don't move the median
   const v3 = marketValue([...asks, { price: 20 }, { price: 2000 }]);
   assert.equal(v3.comparables, 6);

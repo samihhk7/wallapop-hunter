@@ -2,7 +2,7 @@
 // the offer and the most we'd pay, and shortlists the ones that clear the floor.
 // Broken listings go to the Fixer instead.
 import { fetchWallapopItemPage, isAccessoryListing } from '../../wallapop.js';
-import { redFlag } from '../valuation.js';
+import { redFlag, damageIn } from '../valuation.js';
 import { priceDeal } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
 import { valueListing, reclassify } from '../listings.js';
@@ -11,8 +11,9 @@ import { must } from '../context.js';
 const BATCH = 20;
 // For a REPAIR the asking price is compared with a working unit, so the scam
 // check only applies when the listing is sold as working (extraCosts === 0).
-const SCAM_RATIO = 0.5;
-const WARN_RATIO = 0.65;
+const SCAM_RATIO = 0.6;   // under this share of the market: skip
+const WARN_RATIO = 0.7;    // under this: only with a good condition rating and a seller with reviews
+const GOOD = ['new', 'as_good_as_new', 'good'];
 
 // Shared with the Fixer: everything after "what is it worth".
 export async function shortlistIfProfitable(ctx, company, listing, { agent, value, extraCosts = 0, minNet, repair = null }) {
@@ -43,10 +44,29 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
     return null;
   }
 
+  // The item page knows more than search: Wallapop's condition rating and the full
+  // description. A "working" title with "pantalla rota" inside goes to the Fixer.
+  if (live && !repair) {
+    if (live.condition === 'has_given_it_all') {
+      await ctx.rejectListing(owner, listing.id, 'sold for parts (Wallapop condition)');
+      return null;
+    }
+    const dmg = damageIn(live.description || listing.description);
+    if (dmg.broken) {
+      must(await ctx.db.from('compusam_listings').update({ condition: 'broken', status: 'new' }).eq('id', listing.id), 'route to fixer');
+      return null;
+    }
+    if (ratio < WARN_RATIO && !(GOOD.includes(live.condition) && live.sellerReviews >= 3)) {
+      await ctx.rejectListing(owner, listing.id, `too good to be true: ${Math.round(ratio * 100)}% of market, condition ${live.condition || '?'}, seller ${live.sellerReviews} reviews`);
+      return null;
+    }
+  }
+
   const notes = [
     `${value.comparables} comparable listings${value.reservedCount ? `, ${value.reservedCount} already reserved` : ''}`,
     logistics.mode === 'pickup' ? `pickup, ${logistics.km} km` : `shipping${logistics.km ? ` (${logistics.km} km away)` : ''}`,
   ];
+  if (live?.conditionText) notes.push(`Wallapop: ${live.conditionText}`);
   if (live) notes.push(`${live.views} views, ${live.likes} likes; seller ${live.sellerReviews} reviews (${live.sellerRating}/5)`);
   if (ratio < WARN_RATIO) notes.unshift(`⚠ ${Math.round((1 - ratio) * 100)}% under the usual price — check it isn't locked or faulty before paying`);
   if (live && live.sellerReviews === 0) notes.push('⚠ seller has no reviews');

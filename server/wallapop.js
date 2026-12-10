@@ -145,6 +145,8 @@ export async function fetchWallapopItemPage(url) {
   const seller = data?.props?.pageProps?.itemSeller;
   if (!item) return null;
 
+  const characteristics = typeof item.characteristics === 'string' ? item.characteristics : '';
+  const storage = characteristics.match(/(\d{2,4})\s*GB|([12])\s*TB/i);
   return {
     views: item.views || 0,
     likes: item.favorites || 0,
@@ -153,6 +155,13 @@ export async function fetchWallapopItemPage(url) {
     sellerName: seller?.microName || 'Unknown',
     sellerRating: seller?.stats?.ratingAverage || 0,
     sellerReviews: seller?.stats?.counters?.reviews || 0,
+    // Wallapop's own condition rating: new | as_good_as_new | good | fair | has_given_it_all
+    condition: item.condition?.value || null,
+    conditionText: item.condition?.text || null,
+    // e.g. "En condiciones aceptables · Apple · iPhone 15 Pro · 256 GB · Blanco"
+    characteristics,
+    storage: storage ? (storage[1] ? `${storage[1]}GB` : `${storage[2]}TB`) : null,
+    description: typeof item.description === 'object' ? (item.description?.original || '') : (item.description || ''),
   };
 }
 

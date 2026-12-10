@@ -1,7 +1,7 @@
 // Turning Wallapop results into rows, and finding comparable listings to price
 // against. Shared by Scout, Appraiser and Fixer.
 import { scrapeWallapop } from '../wallapop.js';
-import { productTypeOf, modelAndVariant, isBroken, marketValue } from './valuation.js';
+import { productTypeOf, modelAndVariant, isBroken, marketValue, damageIn } from './valuation.js';
 import { must } from './context.js';
 
 const parsePrice = (p) => typeof p === 'number' ? p : parseFloat(String(p || '').replace(/[^0-9,.]/g, '').replace(',', '.')) || 0;
@@ -17,24 +17,49 @@ export function isServiceable(item) {
   return !OFF_MAINLAND.test(loc.region || '');
 }
 
-// What the listing is comes from its TITLE, never from the search that found it.
-export function classify(title) {
+// What the listing is comes from its TITLE (never the search that found it); its
+// condition from the title AND the description ("pantalla rota" is often only in
+// the description).
+export function classify(title, description = '') {
   const type = productTypeOf(title);
   const { model, variant } = modelAndVariant(title, type);
-  return { product_type: type, model, variant, condition: isBroken(title) ? 'broken' : 'working' };
+  const broken = isBroken(title) || damageIn(description).broken;
+  return { product_type: type, model, variant, condition: broken ? 'broken' : 'working' };
 }
 
-// Re-reads a stored listing's title with the current rules and fixes the row if
-// it was filed under the wrong product. Returns the corrected listing.
+const sameClass = (c, l) => c.product_type === l.product_type && c.model === l.model && c.variant === l.variant && c.condition === l.condition;
+
+// Re-reads a stored listing with the current rules and fixes the row if it was
+// filed under the wrong product or condition. Returns the corrected listing.
 export async function reclassify(ctx, listing) {
-  const c = classify(listing.title);
-  if (c.product_type === listing.product_type && c.model === listing.model && c.variant === listing.variant && c.condition === listing.condition) return listing;
+  const c = classify(listing.title, listing.description);
+  if (sameClass(c, listing)) return listing;
   must(await ctx.db.from('compusam_listings').update(c).eq('id', listing.id), 'reclassify listing');
   return { ...listing, ...c };
 }
 
+// One pass over every stored listing (candidates and comparables) with the
+// current rules — run at startup, so rule changes also clean the price data.
+export async function reclassifyAll(ctx, ownerId) {
+  let from = 0, changed = 0;
+  for (;;) {
+    const rows = must(await ctx.db.from('compusam_listings')
+      .select('id, title, description, product_type, model, variant, condition')
+      .eq('owner_id', ownerId).order('id').range(from, from + 499), 'load listings to reclassify') || [];
+    if (rows.length === 0) break;
+    for (const l of rows) {
+      const c = classify(l.title, l.description);
+      if (sameClass(c, l)) continue;
+      must(await ctx.db.from('compusam_listings').update(c).eq('id', l.id), 'reclassify listing');
+      changed++;
+    }
+    from += rows.length;
+  }
+  return changed;
+}
+
 export function listingRow(item, ownerId, { searchId = null, kind = 'flip' } = {}) {
-  const { product_type: type, model, variant, condition } = classify(item.title);
+  const { product_type: type, model, variant, condition } = classify(item.title, item.description);
   return {
     owner_id: ownerId,
     wallapop_id: String(item.id),
