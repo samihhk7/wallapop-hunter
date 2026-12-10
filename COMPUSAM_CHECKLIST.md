@@ -26,7 +26,7 @@ Legend: `[x]` done · `[ ]` to do · **(you)** = needs you (an account, a sign-i
 
 ### Security
 - [x] **F5** `INVESTMENTSXMAIN.csv` removed from `public/` and `src/components/vault/`; CSVs in `public/` are git-ignored
-- [ ] **F5-check** After deploy: `wallapop-hunter.vercel.app/INVESTMENTSXMAIN.csv` returns 404; old deployment URLs don't serve it
+- [x] **F5-check** `wallapop-hunter.vercel.app/INVESTMENTSXMAIN.csv` returns 404 (2026-12-10); old deployment URLs are behind Vercel login, so no deletions were needed
 - [x] **F6** `/api/verify-items` only fetches Wallapop item links
 - [x] **F6b** Public sign-ups turned off in Supabase (2026-12-10)
 
@@ -56,11 +56,13 @@ Legend: `[x]` done · `[ ]` to do · **(you)** = needs you (an account, a sign-i
 - [x] **Ledger** — profit vs goal, pace, stock, pipeline, best earners; morning summary 07:30; daily tidy-up
 - [x] **CompuSam HQ** in the app (Empire): your desk, deals, team, house rules, searches
 - [x] **Telegram bot** — decisions with Approve/Skip, deal follow-ups, /status /pause /resume /goal
-- [x] Tests: `cd server && npm test` (19) · `npm test` (9) · live dry run on real listings
-- [ ] **Turn the team on:** Railway variable `COMPUSAM_ENABLED=true`
+- [x] Tests: `cd server && npm test` (21) · `npm test` (9) · live dry run on real listings
+- [x] Fixed after going live: Closer counted older Vault stock against its limit (froze all offers); products were typed from the search keyword (a PS3/PS4 bundle, an SSD and a steering wheel got valued as PS5s)
+- [x] **Team on:** Railway variable `COMPUSAM_ENABLED=true` (2026-12-10). First hour: 600+ listings seen, 26 shortlisted, 8 offers on the desk, no errors
 - [ ] **Telegram (you):** @BotFather → `/newbot` → put the token in Railway as `TELEGRAM_BOT_TOKEN` → send your bot `/start <code from HQ › Settings>`
 
 ## Phase 5 — Next
+- [ ] Your older Vault stock: 35 unsold items worth €6,581 (some marked MISSING). Selling it down counts toward the goal **(you)**
 - [ ] Check Fixer's part prices against your supplier (`server/compusam/repairs.js`) **(you)**
 - [ ] Claude reads descriptions and photos (battery health, scratches, iCloud hints) and writes the messages — needs an Anthropic API key **(you)**
 - [ ] Sending messages straight from your Wallapop profile — only if it's safe for the account (today: copy + open chat, you press send)
