@@ -17,10 +17,24 @@ export function isServiceable(item) {
   return !OFF_MAINLAND.test(loc.region || '');
 }
 
-export function listingRow(item, ownerId, { searchId = null, kind = 'flip', keyword = '' } = {}) {
-  const typeFromKeyword = productTypeOf(keyword);
-  const type = typeFromKeyword !== 'generic' ? typeFromKeyword : productTypeOf(item.title);
-  const { model, variant } = modelAndVariant(item.title, type);
+// What the listing is comes from its TITLE, never from the search that found it.
+export function classify(title) {
+  const type = productTypeOf(title);
+  const { model, variant } = modelAndVariant(title, type);
+  return { product_type: type, model, variant, condition: isBroken(title) ? 'broken' : 'working' };
+}
+
+// Re-reads a stored listing's title with the current rules and fixes the row if
+// it was filed under the wrong product. Returns the corrected listing.
+export async function reclassify(ctx, listing) {
+  const c = classify(listing.title);
+  if (c.product_type === listing.product_type && c.model === listing.model && c.variant === listing.variant && c.condition === listing.condition) return listing;
+  must(await ctx.db.from('compusam_listings').update(c).eq('id', listing.id), 'reclassify listing');
+  return { ...listing, ...c };
+}
+
+export function listingRow(item, ownerId, { searchId = null, kind = 'flip' } = {}) {
+  const { product_type: type, model, variant, condition } = classify(item.title);
   return {
     owner_id: ownerId,
     wallapop_id: String(item.id),
@@ -43,7 +57,7 @@ export function listingRow(item, ownerId, { searchId = null, kind = 'flip', keyw
     product_type: type,
     model,
     variant,
-    condition: isBroken(item.title) ? 'broken' : 'working',
+    condition,
     status: kind === 'comp' ? 'comp' : 'new',
   };
 }

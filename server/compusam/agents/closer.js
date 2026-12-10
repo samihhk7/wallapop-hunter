@@ -1,10 +1,15 @@
 // CLOSER — turns shortlisted listings into offers on your desk (with the Spanish
 // message ready to send), keeps the desk from overflowing, retires offers nobody
 // answered, and processes anything you've decided that hasn't been acted on yet.
+import { isAccessoryListing } from '../../wallapop.js';
 import { firstOfferMessage } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
 import { processDecision } from '../actions.js';
+import { classify } from '../listings.js';
 import { must } from '../context.js';
+
+// Still the product it was valued as, under the current rules?
+const isGenuine = (l) => !isAccessoryListing(l.title) && !!l.model && classify(l.title).model === l.model;
 
 const MAX_PENDING_OFFERS = 8;      // offers waiting on your desk at once
 const OFFER_TTL_HOURS = 24;        // an unanswered offer card expires (the listing has probably moved on)
@@ -33,6 +38,21 @@ export const closer = {
       must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true }).eq('id', d.id), 'expire');
       if (d.deal_id) await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'offer not sent in time' });
       await ctx.telegram?.markAnswered(company, d.id, '⌛ Expired');
+    }
+
+    // 2b. Re-check offers still on the desk with today's rules (titles that don't
+    // actually name the product, accessories) and withdraw the ones that fail.
+    const onDesk = must(await ctx.db.from('compusam_decisions')
+      .select('id, deal_id, deal:compusam_deals!inner(listing:compusam_listings!inner(id, title, model))')
+      .eq('owner_id', owner).eq('status', 'pending').in('kind', ['buy', 'repair']), 'load desk') || [];
+    for (const d of onDesk) {
+      const l = d.deal?.listing;
+      if (!l || isGenuine(l)) continue;
+      must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true }).eq('id', d.id), 'withdraw');
+      await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'not the product it was valued as' });
+      await ctx.rejectListing(owner, l.id, 'not the product it was valued as (accessory or other model)');
+      await ctx.telegram?.markAnswered(company, d.id, '↩ Withdrawn');
+      await ctx.log(owner, 'closer', `Withdrew the offer for “${l.title}” — it isn't the product it was valued as.`);
     }
 
     // 3. Sent offers that never got an answer
@@ -69,6 +89,10 @@ export const closer = {
       for (const a of candidates) {
         if (proposed >= room) break;
         const l = a.listing;
+        if (!isGenuine(l)) {
+          await ctx.rejectListing(owner, l.id, 'not the product it was valued as (accessory or other model)');
+          continue;
+        }
         if (l.seller_id && contacted.has(l.seller_id)) continue;
         if (committed + Number(a.offer_price) > company.max_stock_value) {
           held = `Holding offers: CompuSam has €${Math.round(committed)} tied up (limit €${company.max_stock_value})`;

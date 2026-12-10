@@ -1,11 +1,11 @@
 // APPRAISER — values every new WORKING listing against comparable units, works out
 // the offer and the most we'd pay, and shortlists the ones that clear the floor.
 // Broken listings go to the Fixer instead.
-import { fetchWallapopItemPage } from '../../wallapop.js';
+import { fetchWallapopItemPage, isAccessoryListing } from '../../wallapop.js';
 import { redFlag } from '../valuation.js';
 import { priceDeal } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
-import { valueListing } from '../listings.js';
+import { valueListing, reclassify } from '../listings.js';
 import { must } from '../context.js';
 
 const BATCH = 20;
@@ -88,7 +88,10 @@ export const appraiser = {
       .order('listed_at', { ascending: false, nullsFirst: false }).limit(BATCH), 'load new listings') || [];
 
     let shortlisted = 0, rejected = 0;
-    for (const listing of batch) {
+    for (const stored of batch) {
+      const listing = await reclassify(ctx, stored);
+      if (isAccessoryListing(listing.title)) { await ctx.rejectListing(owner, listing.id, 'an accessory, not the device'); rejected++; continue; }
+      if (listing.condition !== 'working') continue; // re-read as broken: the Fixer's
       const flag = redFlag(listing.title, listing.description);
       if (flag) { await ctx.rejectListing(owner, listing.id, flag); rejected++; continue; }
       if (!listing.model) { await ctx.rejectListing(owner, listing.id, 'model not clear from the title'); rejected++; continue; }

@@ -2,9 +2,10 @@
 // flip searches turn up). Keeps only easy fixes with a known part price, values
 // the item as a WORKING unit, and shortlists it if the repaired flip clears the
 // repair profit floor.
+import { isAccessoryListing } from '../../wallapop.js';
 import { redFlag } from '../valuation.js';
 import { diagnose } from '../repairs.js';
-import { valueListing } from '../listings.js';
+import { valueListing, reclassify } from '../listings.js';
 import { shortlistIfProfitable } from './appraiser.js';
 import { must } from '../context.js';
 
@@ -21,7 +22,10 @@ export const fixer = {
       .order('listed_at', { ascending: false, nullsFirst: false }).limit(BATCH), 'load broken listings') || [];
 
     let shortlisted = 0, rejected = 0;
-    for (const listing of batch) {
+    for (const stored of batch) {
+      const listing = await reclassify(ctx, stored);
+      if (isAccessoryListing(listing.title)) { await ctx.rejectListing(owner, listing.id, 'an accessory or part, not the device'); rejected++; continue; }
+      if (listing.condition !== 'broken') continue; // re-read as working: the Appraiser's
       const flag = redFlag(listing.title, listing.description);
       if (flag) { await ctx.rejectListing(owner, listing.id, flag); rejected++; continue; }
       if (!listing.model) { await ctx.rejectListing(owner, listing.id, 'model not clear from the title'); rejected++; continue; }

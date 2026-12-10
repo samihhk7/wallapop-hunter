@@ -29,11 +29,19 @@ function storageOf(t) {
   return gb ? `${gb[1]}GB` : null;
 }
 
+// The title must name the product itself. Without this, a "Volante Logitech" or a
+// "PS3 y PS4" bundle found by the "ps5" search was valued as a PS5.
+const MENTIONS = {
+  iphone: /iphone/, macbook: /macbook/, ipad: /ipad/, airpods: /airpods/,
+  switch: /switch/, ps5: /ps5|playstation\s*5/, steamdeck: /steam\s*deck/, thinkpad: /thinkpad/,
+};
+
 // model: the coarse group ("iphone 13"); variant: the fine one ("iphone 13 128GB").
 // Either is null when the title doesn't say.
 export function modelAndVariant(title, type = productTypeOf(title)) {
   const t = (title || '').toLowerCase().replace(/\s+/g, ' ');
   let model = null, variant = null;
+  if (MENTIONS[type] && !MENTIONS[type].test(t)) return { model, variant };
 
   switch (type) {
     case 'iphone': {

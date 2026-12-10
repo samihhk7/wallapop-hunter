@@ -6,6 +6,7 @@ import { diagnose } from '../compusam/repairs.js';
 import { priceDeal, evaluateCounter, firstOfferMessage, shortName } from '../compusam/negotiation.js';
 import { haversineKm, logisticsFor, planRun, nextPickupSlot } from '../compusam/routing.js';
 import { monthSummary, parseVaultDate, bestProducts, averageNet } from '../compusam/money.js';
+import { isAccessoryListing } from '../wallapop.js';
 
 // ─── Valuation ──────────────────────────────────────────────
 test('recognises products, models and variants', () => {
@@ -16,6 +17,24 @@ test('recognises products, models and variants', () => {
   assert.deepEqual(modelAndVariant('AirPods Pro 2ª generación USB-C'), { model: 'airpods pro 2', variant: 'airpods pro 2' });
   assert.deepEqual(modelAndVariant('Steam Deck OLED 512GB'), { model: 'steam deck oled', variant: 'steam deck oled 512GB' });
   assert.equal(modelAndVariant('Lenovo ThinkPad T480 i5').model, 'thinkpad t480');
+});
+
+test('the title decides what a listing is — not the search that found it', () => {
+  // All three came from the "ps5" search and were valued as PS5s
+  assert.equal(modelAndVariant('Consolas PlayStation 3 y 4 con accesorios').model, null);
+  assert.equal(modelAndVariant('Volante logitech').model, null);
+  assert.equal(modelAndVariant('Volante logitech', 'ps5').model, null, 'a forced type still needs the title to name it');
+  assert.equal(modelAndVariant('PS5 digital con 2 mandos').model, 'ps5 digital');
+});
+
+test('console accessories are filtered; consoles with extras are not', () => {
+  assert.equal(isAccessoryListing('Tarjeta Memoria WD-BLACK SN850 1 TB compatible PS5'), true);
+  assert.equal(isAccessoryListing('Volante logitech G29'), true);
+  assert.equal(isAccessoryListing('Mando DualSense PS5'), true);
+  assert.equal(isAccessoryListing('Juegos PS5 lote'), true);
+  assert.equal(isAccessoryListing('PS5 con 2 mandos y 3 juegos'), false);
+  assert.equal(isAccessoryListing('Nintendo Switch OLED con dock y juegos'), false);
+  assert.equal(isAccessoryListing('iPhone 13 128GB'), false);
 });
 
 test('broken and red-flag listings', () => {

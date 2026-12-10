@@ -249,6 +249,15 @@ const ACCESSORY_KEYWORDS_ANYWHERE = [
   'para iphone', 'para macbook', 'para móvil', 'para movil', 'para telefono', 'para teléfono',
   'para portatil', 'para portátil', 'para ipad', 'para samsung', 'para tablet',
   'compatible con', 'compatible iphone', 'compatible macbook',
+  'compatible ps5', 'compatible ps4', 'compatible playstation', 'compatible switch', 'compatible nintendo',
+  'para ps5', 'para ps4', 'para playstation', 'para switch', 'para nintendo', 'para steam deck',
+];
+// Console/gaming add-ons. Only counted when the title STARTS with them ("Mando PS5"),
+// because console listings mention them in passing ("PS5 con 2 mandos y juegos").
+const ACCESSORY_KEYWORDS_START = [
+  'mando', 'mandos', 'volante', 'juego', 'juegos', 'tarjeta', 'ssd', 'disco', 'memoria',
+  'camara', 'cámara', 'dock', 'base', 'estuche', 'cartucho', 'cartuchos', 'amiibo',
+  'skin', 'vinilo', 'pegatina', 'pegatinas', 'raton', 'ratón', 'teclado', 'joycon', 'joy-con', 'gafas',
 ];
 const ACCESSORY_KEYWORDS_LEADING = [
   'funda', 'fundas', 'carcasa', 'carcasas', 'protector', 'protectores', 'templado',
@@ -268,10 +277,12 @@ function buildPattern(kw) {
 // "impeCABLE" as containing "cable". Treats letters/digits/Spanish accents as word chars.
 const ANYWHERE_PATTERNS = ACCESSORY_KEYWORDS_ANYWHERE.map(buildPattern);
 const LEADING_PATTERNS = ACCESSORY_KEYWORDS_LEADING.map(buildPattern);
+const START_PATTERNS = ACCESSORY_KEYWORDS_START.map(kw => new RegExp(`^(?:[^${WORD_CHARS}]*)${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:$|[^${WORD_CHARS}])`, 'i'));
 
 export function isAccessoryListing(title) {
   const t = (title || '').toLowerCase();
   if (ANYWHERE_PATTERNS.some(re => re.test(t))) return true;
+  if (START_PATTERNS.some(re => re.test(t))) return true;
   return LEADING_PATTERNS.some(re => {
     const m = re.exec(t);
     return m && m.index < LEADING_WINDOW;
