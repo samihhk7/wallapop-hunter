@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS compusam_company (
   min_net_flip      NUMERIC NOT NULL DEFAULT 50,
   min_net_repair    NUMERIC NOT NULL DEFAULT 100,
   max_buy_price     NUMERIC NOT NULL DEFAULT 400,
-  max_stock_value   NUMERIC NOT NULL DEFAULT 2500,
+  max_stock_value   NUMERIC NOT NULL DEFAULT 2500,  -- CompuSam's own commitments, not older Vault stock
   home_label        TEXT NOT NULL DEFAULT 'Madrid',
   home_lat          DOUBLE PRECISION NOT NULL DEFAULT 40.4168,
   home_lng          DOUBLE PRECISION NOT NULL DEFAULT -3.7038,

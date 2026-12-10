@@ -444,7 +444,7 @@ const FIELDS: { key: keyof Company; label: string; hint: string; step?: number }
   { key: 'min_net_flip', label: 'Profit floor per flip (€)', hint: 'Appraiser ignores anything below this' },
   { key: 'min_net_repair', label: 'Profit floor per repair (€)', hint: 'Repairs take your time — keep this higher' },
   { key: 'max_buy_price', label: 'Most you pay for one item (€)', hint: '' },
-  { key: 'max_stock_value', label: 'Most money tied up at once (€)', hint: 'Unsold stock + offers in flight' },
+  { key: 'max_stock_value', label: 'Most money CompuSam ties up (€)', hint: 'Its offers in flight + what it bought and hasn’t sold. Your older Vault stock doesn’t count' },
   { key: 'messages_per_day', label: 'Offers per day', hint: 'Protects your Wallapop account' },
   { key: 'max_pickup_km', label: 'Pickup radius (km)', hint: 'Further away → buy with shipping' },
   { key: 'sell_costs', label: 'Cost per resale (€)', hint: 'Cleaning, packaging, a listing bump' },

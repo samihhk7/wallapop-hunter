@@ -50,7 +50,7 @@ Legend: `[x]` done · `[ ]` to do · **(you)** = needs you (an account, a sign-i
 - [x] **Scout** — 2 searches a minute, newest first, Spain mainland only, price drops re-checked
 - [x] **Appraiser** — values against comparable working units (reserved listings = real demand), skips locked/fake/wanted ads, rejects scam-cheap prices, checks the listing is still live
 - [x] **Fixer** — broken listings with an easy, priced repair (screens, batteries, ports, ThinkPad parts); no board work
-- [x] **Closer** — Spanish offers and counter-replies under the walk-away price; ≤8 on your desk, ≤15 a day, money-at-risk limit, one contact per seller a day
+- [x] **Closer** — Spanish offers and counter-replies under the walk-away price; ≤8 on your desk, ≤15 a day, a limit on the money CompuSam itself ties up (older Vault stock doesn't count), one contact per seller a day
 - [x] **Dispatch** — pickup runs (nearest-first, timed, a message per seller) or "buy with shipping"
 - [x] **Lister** — files purchases in the Vault, writes the resale listing, suggests −5% after 9 days unsold
 - [x] **Ledger** — profit vs goal, pace, stock, pipeline, best earners; morning summary 07:30; daily tidy-up

@@ -10,7 +10,7 @@ const MAX_PENDING_OFFERS = 8;      // offers waiting on your desk at once
 const OFFER_TTL_HOURS = 24;        // an unanswered offer card expires (the listing has probably moved on)
 const NO_REPLY_DAYS = 3;           // a sent offer with no news is written off
 
-const IN_FLIGHT = ['offered', 'negotiating', 'accepted'];
+const COMMITTED = ['offered', 'negotiating', 'accepted', 'ready', 'repairing', 'listed'];
 
 export const closer = {
   name: 'closer',
@@ -47,14 +47,14 @@ export const closer = {
     const room = Math.min(MAX_PENDING_OFFERS - pendingOffers, company.messages_per_day - madeToday);
 
     let proposed = 0;
+    let held = null;
     if (room > 0) {
-      // Money already committed: unsold stock + offers in flight
-      const stock = must(await ctx.db.from('vault_items').select('purchase_price, parts, status').eq('user_id', owner), 'load stock') || [];
-      const stockValue = stock.filter(v => String(v.status).toUpperCase() !== 'SOLD')
-        .reduce((a, v) => a + (Number(v.purchase_price) || 0) + (Number(v.parts) || 0), 0);
+      // Money CompuSam has committed: offers in flight + what it bought and hasn't
+      // sold yet. Stock that was already in the Vault before CompuSam doesn't
+      // count — the limit is on what the team spends, not on your existing stock.
       const flying = must(await ctx.db.from('compusam_deals').select('offer_price, agreed_price')
-        .eq('owner_id', owner).in('status', IN_FLIGHT), 'load in-flight') || [];
-      let committed = stockValue + flying.reduce((a, d) => a + (Number(d.agreed_price ?? d.offer_price) || 0), 0);
+        .eq('owner_id', owner).in('status', COMMITTED), 'load committed deals') || [];
+      let committed = flying.reduce((a, d) => a + (Number(d.agreed_price ?? d.offer_price) || 0), 0);
 
       const candidates = must(await ctx.db.from('compusam_appraisals')
         .select('*, listing:compusam_listings!inner(*)')
@@ -71,7 +71,7 @@ export const closer = {
         const l = a.listing;
         if (l.seller_id && contacted.has(l.seller_id)) continue;
         if (committed + Number(a.offer_price) > company.max_stock_value) {
-          await ctx.status(owner, 'closer', { status_line: `Holding offers: €${Math.round(committed)} already tied up (limit €${company.max_stock_value})` });
+          held = `Holding offers: CompuSam has €${Math.round(committed)} tied up (limit €${company.max_stock_value})`;
           break;
         }
         const lg = logisticsFor(l, company);
@@ -104,7 +104,7 @@ export const closer = {
     const offeredToday = await ctx.count('compusam_deals', q => q.eq('owner_id', owner).neq('status', 'proposed').gte('updated_at', ctx.todayStartIso(now)));
     const negotiating = await ctx.count('compusam_deals', q => q.eq('owner_id', owner).eq('status', 'negotiating'));
     return {
-      line: proposed ? `Drafted ${proposed} offer${proposed > 1 ? 's' : ''} for your desk` : pendingOffers ? `Waiting for your OK on ${pendingOffers} offer${pendingOffers > 1 ? 's' : ''}` : 'Nothing worth an offer right now',
+      line: proposed ? `Drafted ${proposed} offer${proposed > 1 ? 's' : ''} for your desk` : held ? held : pendingOffers ? `Waiting for your OK on ${pendingOffers} offer${pendingOffers > 1 ? 's' : ''}` : 'Nothing worth an offer right now',
       stats: { waiting: pendingOffers + proposed, drafted_today: madeToday + proposed, active_today: offeredToday, negotiating },
     };
   },
