@@ -1,0 +1,174 @@
+// What happens when you answer something — from the HQ desk or from Telegram.
+// Both go through these functions, which check ownership themselves (the agents'
+// database client bypasses row-level security).
+import { evaluateCounter, counterReplyMessage, shortName } from './negotiation.js';
+import { createVaultItemForDeal, proposeListing } from './agents/lister.js';
+import { must } from './context.js';
+
+const ANSWERS = { approve: 'approved', skip: 'skipped' };
+
+export async function answerDecision(ctx, ownerId, decisionId, answer) {
+  const status = ANSWERS[answer];
+  if (!status) return { ok: false, error: 'answer must be approve or skip' };
+  const d = must(await ctx.db.from('compusam_decisions').select('*').eq('owner_id', ownerId).eq('id', decisionId).maybeSingle(), 'load decision');
+  if (!d) return { ok: false, error: 'not found' };
+  if (d.status !== 'pending') return { ok: false, error: `already ${d.status}` };
+  const updated = must(await ctx.db.from('compusam_decisions')
+    .update({ status, decided_at: new Date().toISOString() })
+    .eq('id', d.id).eq('status', 'pending').select().maybeSingle(), 'answer decision');
+  if (!updated) return { ok: false, error: 'already answered' };
+  await processDecision(ctx, updated);
+  const company = await ctx.company(ownerId);
+  await ctx.telegram?.markAnswered(company, d.id, status === 'approved' ? '✅ Approved' : '⏭ Skipped');
+  return { ok: true, decision: updated };
+}
+
+// Acts on an answered decision. Idempotent: only runs once per decision.
+export async function processDecision(ctx, d) {
+  if (d.processed) return;
+  const owner = d.owner_id;
+  const approved = d.status === 'approved';
+  const p = d.payload || {};
+  const company = await ctx.company(owner);
+
+  switch (d.kind) {
+    case 'buy':
+    case 'repair': {
+      if (approved) {
+        await ctx.updateDeal(owner, d.deal_id, { status: 'offered' });
+        await ctx.log(owner, 'closer', `Offer sent: €${p.numbers?.offer} for “${shortName(d.title)}”.`, { deal_id: d.deal_id });
+        await ctx.telegram?.dealPrompt(company, d.deal_id, 'offered');
+      } else {
+        await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'skipped by you' });
+        const deal = await ctx.deal(owner, d.deal_id);
+        if (deal) await ctx.rejectListing(owner, deal.listing_id, 'skipped by you');
+      }
+      break;
+    }
+    case 'reply': {
+      if (approved) {
+        if (p.action === 'accept') {
+          await ctx.updateDeal(owner, d.deal_id, { status: 'accepted', agreed_price: p.price, expected_net: p.expected_net });
+          await ctx.log(owner, 'closer', `Deal agreed at €${p.price} for “${shortName(d.title)}”. Over to Dispatch.`, { deal_id: d.deal_id });
+        } else if (p.action === 'counter') {
+          await ctx.updateDeal(owner, d.deal_id, { status: 'negotiating', offer_price: p.price, expected_net: p.expected_net });
+          await ctx.telegram?.dealPrompt(company, d.deal_id, 'offered');
+        } else {
+          await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'seller asked too much' });
+        }
+      }
+      break;
+    }
+    case 'pickup_run': {
+      for (const s of p.stops || []) {
+        await ctx.updateDeal(owner, s.deal_id, approved ? { logistics: 'pickup' } : { logistics: 'manual' });
+        if (approved) await ctx.telegram?.dealPrompt(company, s.deal_id, 'pickup');
+      }
+      if (approved) await ctx.log(owner, 'dispatch', `Run confirmed: ${p.stops?.length} stop${p.stops?.length === 1 ? '' : 's'}, ${p.total_km} km.`);
+      break;
+    }
+    case 'ship': {
+      await ctx.updateDeal(owner, d.deal_id, { logistics: approved ? 'ship' : 'manual' });
+      if (approved) await ctx.telegram?.dealPrompt(company, d.deal_id, 'pickup');
+      break;
+    }
+    case 'list': {
+      if (approved) {
+        const deal = await ctx.deal(owner, d.deal_id);
+        await ctx.updateDeal(owner, d.deal_id, { status: 'listed', listed_at: new Date().toISOString(), listed_price: p.price });
+        if (deal?.vault_item_id) {
+          must(await ctx.db.from('vault_items').update({ resell_price: p.floor_price ?? p.price, updated_at: new Date().toISOString() })
+            .eq('user_id', owner).eq('id', deal.vault_item_id), 'update vault price');
+        }
+        await ctx.log(owner, 'lister', `Listed “${p.title}” at €${p.price}.`, { deal_id: d.deal_id });
+        await ctx.telegram?.dealPrompt(company, d.deal_id, 'listed');
+      }
+      break;
+    }
+    case 'reprice': {
+      if (approved) {
+        await ctx.updateDeal(owner, d.deal_id, { listed_price: p.to, listed_at: new Date().toISOString() });
+        await ctx.log(owner, 'lister', `Price dropped from €${p.from} to €${p.to}.`, { deal_id: d.deal_id });
+      }
+      break;
+    }
+    default:
+      break;
+  }
+  must(await ctx.db.from('compusam_decisions').update({ processed: true, status: d.status === 'approved' ? 'done' : d.status }).eq('id', d.id), 'mark processed');
+}
+
+// Things only you know: the seller said yes, countered, you bought it, repaired it, sold it.
+const NEEDS_PRICE = new Set(['counter', 'bought', 'sold']);
+
+export async function dealAction(ctx, ownerId, dealId, action, rawPrice) {
+  const deal = await ctx.deal(ownerId, dealId);
+  if (!deal) return { ok: false, error: 'not found' };
+  const price = rawPrice == null || rawPrice === '' ? null : Math.round(Number(String(rawPrice).replace(',', '.')));
+  if (NEEDS_PRICE.has(action) && !(price > 0)) return { ok: false, error: 'a price is needed' };
+  const company = await ctx.company(ownerId);
+  const l = await ctx.listing(ownerId, deal.listing_id);
+  const name = shortName(l?.title);
+  const appraisal = must(await ctx.db.from('compusam_appraisals').select('*').eq('listing_id', deal.listing_id).maybeSingle(), 'load appraisal');
+  const costs = Number(appraisal?.costs) || company.sell_costs;
+
+  switch (action) {
+    case 'accepted': {
+      const agreed = price ?? Number(deal.offer_price);
+      await ctx.updateDeal(ownerId, dealId, { status: 'accepted', agreed_price: agreed, expected_net: Math.round(Number(deal.resale_price) - costs - agreed) });
+      await ctx.log(ownerId, 'closer', `Seller said yes to €${agreed} for “${name}”. Over to Dispatch.`, { deal_id: dealId });
+      return { ok: true };
+    }
+    case 'counter': {
+      const e = evaluateCounter({ counter: price, offer: Number(deal.offer_price), walkAway: Number(deal.walk_away_price), resale: Number(deal.resale_price), costs });
+      await ctx.updateDeal(ownerId, dealId, { status: 'negotiating' });
+      const label = e.action === 'accept' ? `Accept €${price}` : e.action === 'counter' ? `Counter at €${e.price}` : 'Walk away';
+      await ctx.decide(ownerId, {
+        kind: 'reply', agent: 'closer', dealId,
+        title: `${label}: ${name}`,
+        summary: e.action === 'walk'
+          ? `They want €${price}; the most we pay is €${deal.walk_away_price} (that would leave €${e.expectedNet}).`
+          : `They want €${price}. At €${e.price} you'd make about €${e.expectedNet}.`,
+        expectedNet: e.action === 'walk' ? null : e.expectedNet,
+        payload: { action: e.action, price: e.price, expected_net: e.expectedNet, their_price: price, listing: { url: l?.url, title: l?.title },
+                   message: counterReplyMessage({ id: dealId + price, action: e.action, price: e.price }) },
+      });
+      return { ok: true, evaluation: e };
+    }
+    case 'bought': {
+      const next = deal.kind === 'repair' ? 'repairing' : 'ready';
+      await ctx.updateDeal(ownerId, dealId, { status: next, agreed_price: price });
+      const fresh = await ctx.deal(ownerId, dealId);
+      await createVaultItemForDeal(ctx, company, fresh);
+      if (next === 'ready') await proposeListing(ctx, company, await ctx.deal(ownerId, dealId));
+      await ctx.log(ownerId, 'closer', `Bought “${name}” for €${price}.${next === 'repairing' ? ' On the repair bench.' : ''}`, { deal_id: dealId });
+      if (next === 'repairing') await ctx.telegram?.dealPrompt(company, dealId, 'repairing');
+      return { ok: true };
+    }
+    case 'repaired': {
+      if (deal.status !== 'repairing') return { ok: false, error: 'not on the repair bench' };
+      await ctx.updateDeal(ownerId, dealId, { status: 'ready' });
+      await proposeListing(ctx, company, await ctx.deal(ownerId, dealId));
+      await ctx.log(ownerId, 'fixer', `Repaired “${name}”. Ready to list.`, { deal_id: dealId });
+      return { ok: true };
+    }
+    case 'sold': {
+      await ctx.updateDeal(ownerId, dealId, { status: 'sold', sold_price: price, sold_at: new Date().toISOString() });
+      let profit = null;
+      if (deal.vault_item_id) {
+        const v = must(await ctx.db.from('vault_items').select('purchase_price, parts').eq('user_id', ownerId).eq('id', deal.vault_item_id).maybeSingle(), 'load vault item');
+        profit = Math.round(price - (Number(v?.purchase_price) || 0) - (Number(v?.parts) || 0));
+        must(await ctx.db.from('vault_items').update({ status: 'SOLD', resell_price: price, profit, updated_at: new Date().toISOString() })
+          .eq('user_id', ownerId).eq('id', deal.vault_item_id), 'mark vault sold');
+      }
+      await ctx.log(ownerId, 'ledger', `Sold “${name}” for €${price}${profit != null ? ` (+€${profit})` : ''}.`, { deal_id: dealId });
+      return { ok: true, profit };
+    }
+    case 'lost': {
+      await ctx.updateDeal(ownerId, dealId, { status: 'lost', lost_reason: 'marked lost by you' });
+      return { ok: true };
+    }
+    default:
+      return { ok: false, error: `unknown action ${action}` };
+  }
+}

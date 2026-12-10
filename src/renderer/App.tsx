@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import * as db from '../lib/db';
+import { computeHunterScores, liveAgeMinutes, detectProductType } from '../lib/scoring';
 
 // Lazy-loaded: recharts (HistoryPriceChart, VisualsPanel) and the Empire/Investment
 // Tracker section are all sizeable and only needed once you actually open that tab —
@@ -14,8 +15,14 @@ const HistoryPriceChart = lazy(() => import('./components/charts/HistoryPriceCha
 const VisualsPanel = lazy(() => import('./components/charts/VisualsPanel'));
 // @ts-ignore
 const InvestmentTracker = lazy(() => import('../components/tracker/InvestmentTracker'));
+// CompuSam HQ — the Empire reimagined as a team of AI employees (desk, deals, team, rules)
+const CompusamHQ = lazy(() => import('../components/compusam/CompusamHQ'));
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+// How many "vanished from this scan" listings get their real status re-checked per scan
+const MAX_GHOST_CHECKS_PER_SCAN = 150;
+// A scan that sends no progress for this long is treated as dead
+const SCAN_STALL_MS = 90_000;
 
 // --- TYPES ---
 interface HistoryItem {
@@ -128,6 +135,8 @@ function App() {
   const [visitedUrls, setVisitedUrls] = useState<Set<string>>(new Set());
   // Toggle between 'hunter' (Scraping) and 'empire' (CRM/Vault)
   const [activeSection, setActiveSection] = useState<'hunter' | 'empire'>('hunter');
+  // Inside the Empire: CompuSam HQ (default) or the Vault (the investment ledger)
+  const [empireTab, setEmpireTab] = useState<'hq' | 'vault'>('hq');
   // Bridge for "Send to Empire" — Empire used to have its own separate (weaker)
   // scraper to find things to buy; this replaces that with a handoff from Hunter's
   // own scored results straight into Empire's "Add Investment" form.
@@ -202,6 +211,7 @@ const handleSort = () => {
       views: item.views,
       likes: item.likes,
     });
+    setEmpireTab('vault');
     setActiveSection('empire');
   };
 
@@ -269,16 +279,12 @@ const handleSort = () => {
 
   // --- DYNAMIC TIME CALCULATOR ---
   const getDynamicTimeAgo = (item: any) => {
-    // 1. If we don't know when we fetched it, fall back to static text
-    if (!item.fetchedAt || !item.minutes_ago) return item.time_ago || "Just now";
+    // Real age right now (from the listing's creation time when the API gave it)
+    const age = liveAgeMinutes(item, now);
+    if (age == null) return item.time_ago || "Just now";
+    const totalMinutes = Math.floor(age);
 
-    // 2. Calculate elapsed minutes since the scan
-    const minutesSinceScan = Math.floor((now - item.fetchedAt) / 60000);
-    
-    // 3. Add to the original age
-    const totalMinutes = (item.minutes_ago === 999999 ? 0 : item.minutes_ago) + minutesSinceScan;
-
-    // 4. Format nicely
+    // Format nicely
     if (totalMinutes < 1) return "Just now";
     if (totalMinutes < 60) return `${totalMinutes}m ago`;
     const hours = Math.floor(totalMinutes / 60);
@@ -326,12 +332,27 @@ const handleSort = () => {
 
   // PERSISTENT STATE (History & Watchlist)
   const [history, setHistory] = useState<Record<string, HistoryItem>>({});
+  // History updates are computed from this ref, synchronously, and committed with
+  // commitHistory(). They used to be computed inside a setHistory(prev => …) updater,
+  // which React runs later (during the next render) — so the "vanished from this
+  // scan" list and the price-drop list that were read right after that call were
+  // still empty: ghost verification and price-drop alerts never actually ran.
+  const historyRef = useRef<Record<string, HistoryItem>>(history);
+  const commitHistory = (next: Record<string, HistoryItem>) => {
+      historyRef.current = next;
+      setHistory(next);
+  };
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([]);
   // Live reserved/sold status for watchlist items, refreshed periodically. Not persisted
   // to Supabase — it's a "current state" check, cheap to redo, not worth another migration.
   const [watchlistStatus, setWatchlistStatus] = useState<Record<string, string>>({});
 
   const [cancelRequested, setCancelRequested] = useState(false);
+  // processQueue's wait loop runs inside one long async call, so it only ever saw
+  // the value of cancelRequested from when it started: cancel during the cooldown
+  // wait was ignored. The loop reads this ref instead.
+  const cancelRequestedRef = useRef(false);
+  useEffect(() => { cancelRequestedRef.current = cancelRequested; }, [cancelRequested]);
   // PROGRESS & TIMER STATE
   const [progressMsg, setProgressMsg] = useState("Ready");
   const [progressPct, setProgressPct] = useState(0);
@@ -428,6 +449,22 @@ const [mobileSelectedUrls, setMobileSelectedUrls] = useState<Set<string>>(new Se
 // price-drop events); intentionally not persisted, same lifetime as a browser toast.
 const [notifications, setNotifications] = useState<{ id: string; type: 'new' | 'drop' | 'complete' | 'error'; title: string; sub: string; ts: number; read: boolean }[]>([]);
 const [showNotifCenter, setShowNotifCenter] = useState(false);
+  // Database failures (from src/lib/db.ts) — shown on screen instead of only in the
+  // console, so an optimistic update that never saved doesn't look saved.
+  // One entry per kind of failure, newest message wins.
+  const [dbErrors, setDbErrors] = useState<db.DbError[]>([]);
+  useEffect(() => db.onDbError(e => {
+      setDbErrors(prev => [e, ...prev.filter(x => x.context !== e.context)].slice(0, 3));
+  }), []);
+  const describeDbError = (e: db.DbError) => {
+      const what = /^load/.test(e.context) ? 'load your data'
+          : /^(delete|remove)/.test(e.context) ? 'delete that'
+          : 'save your changes';
+      const why = /failed to fetch|network/i.test(e.message)
+          ? "Can't reach the database. Check your connection; if it keeps happening, the Supabase project may be paused."
+          : e.message;
+      return { title: `Couldn't ${what}`, why };
+  };
 // Compare Mode — reuses the bulk-select checkboxes; opens once 2+ are selected.
 // Holds the actual item objects (not just urls) so both desktop (sortedItems) and
 // mobile (mobileResults) can feed the same modal without it knowing which list.
@@ -584,12 +621,12 @@ useEffect(() => {
 
     // ... (ATC Clearance Logic stays same) ...
     let clearance = getRunwayClearance();
-    while (!clearance.canTakeoff && !cancelRequested) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
+    while (!clearance.canTakeoff && !cancelRequestedRef.current) {
+      await new Promise(resolve => setTimeout(resolve, 250));
       clearance = getRunwayClearance();
     }
 
-    if (cancelRequested) {
+    if (cancelRequestedRef.current) {
        setQueueProcessing(false);
        setCurrentlyScanning(null);
        return;
@@ -625,7 +662,7 @@ useEffect(() => {
 
     } catch (e) {
       console.error(e);
-      notify(scanSettings.notifyOnErrors, 'Scan failed', `Error scanning "${tabToScan.keyword}"`);
+      if (!isCancelError(e)) notify(scanSettings.notifyOnErrors, 'Scan failed', `Error scanning "${tabToScan.keyword}"`);
     } finally {
       setLoading(false);
       setStartTime(null);
@@ -832,7 +869,7 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
           priceDrops: h.price_drops,
         };
       }
-      setHistory(historyMap);
+      commitHistory(historyMap);
 
       // Watchlist: convert from DB shape to app shape
       const watchlistItems = rawWatchlist.map(w => ({
@@ -943,10 +980,6 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
-
-  // Save history after scans (heavy, batch upsert)
-  const saveHistoryRef = useRef(history);
-  useEffect(() => { saveHistoryRef.current = history; }, [history]);
 
   // Save search tabs
   useEffect(() => {
@@ -1064,73 +1097,64 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       setScanLogs(prev => [newLog, ...prev].slice(0, 50));
       db.addScanLog({ keyword: newLog.keyword, timestamp: newLog.timestamp, items_found: newLog.itemsFound, price_drops: [] } as any);
 
-      // 2. Update History Items
-      let ghostCandidates: string[] = [];
+      // 2. Update History Items — computed synchronously from historyRef (see
+      // commitHistory), never mutating the records React already holds.
+      const next: Record<string, HistoryItem> = { ...historyRef.current };
+      const touchedUrls = new Set<string>();  // already in history: update in place
+      const createdUrls = new Set<string>();  // first time seen: insert only
+      const foundUrls = new Set<string>();    // everything this scan returned
       const dropsThisScan: { title: string; old: number; newPrice: number }[] = [];
-      setHistory(prev => {
-          const next = { ...prev };
-          let changed = false;
-          const foundUrls = new Set<string>(); // Track what we found THIS scan
 
-          results.forEach(item => {
-              foundUrls.add(item.url);
-              const priceVal = parseFloat(item.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0');
-              if (priceVal === 0) return;
+      results.forEach(item => {
+          foundUrls.add(item.url);
+          const priceVal = parseFloat((item.price || '').replace(/[^0-9,.]/g, '').replace(',', '.') || '0');
+          if (!priceVal) return;
 
-              if (next[item.url]) {
-                  const record = next[item.url];
-
-                  // Update Folder (Keyword) association
-                  if (!record.keywords) record.keywords = [];
-                  if (!record.keywords.includes(currentKeyword)) {
-                      record.keywords.push(currentKeyword);
-                      changed = true;
-                  }
-
-                  // Price Drop Check
-                  if (priceVal < record.lastPrice) {
-                      record.priceDrops.push({ date: now, old: record.lastPrice, new: priceVal });
-                      dropsThisScan.push({ title: item.title, old: record.lastPrice, newPrice: priceVal });
-                      record.lowestPrice = Math.min(record.lowestPrice, priceVal);
-                      changed = true;
-                  }
-
-                  // Revive Ghost if found again
-                  if (record.isSold || record.isReserved) { record.isSold = false; record.isReserved = false; changed = true; }
-
-                  record.lastPrice = priceVal;
-                  record.lastSeen = now;
-              } else {
-                  // New Item
-                  next[item.url] = {
-                      url: item.url, title: item.title, firstPrice: priceVal, lastPrice: priceVal, lowestPrice: priceVal,
-                      firstSeen: now, lastSeen: now, priceDrops: [], keywords: [currentKeyword], isSold: false, isReserved: false
-                  };
-                  changed = true;
-              }
-          });
-
-          // 3. GHOST CANDIDATES: items for this keyword that vanished from the fresh
-          // scan. Don't guess "sold" from absence — collect them for a real status
-          // check (verifyGhostItems), since Wallapop never returns reserved items in
-          // search results at all, so "missing" just as often means reserved.
-          Object.keys(next).forEach(url => {
-              const record = next[url];
-              if (record.keywords && record.keywords.includes(currentKeyword)) {
-                  if (!foundUrls.has(url) && !record.isSold && !record.isReserved) {
-                      ghostCandidates.push(url);
-                  }
-              }
-          });
-
-          if (changed) {
-            // Flush changed history to Supabase
-            const dbItems: Record<string, any> = {};
-            for (const h of Object.values(next)) dbItems[h.url] = toHistoryDbRow(h);
-            db.batchUpsertHistory(dbItems as any);
+          const old = next[item.url];
+          if (!old) {
+              next[item.url] = {
+                  url: item.url, title: item.title, firstPrice: priceVal, lastPrice: priceVal, lowestPrice: priceVal,
+                  firstSeen: now, lastSeen: now, priceDrops: [], keywords: [currentKeyword], isSold: false, isReserved: false
+              };
+              createdUrls.add(item.url);
+              return;
           }
-          return changed ? next : prev;
+
+          const record: HistoryItem = { ...old, keywords: [...(old.keywords || [])], priceDrops: [...(old.priceDrops || [])] };
+          // Folder (keyword) association
+          if (!record.keywords!.includes(currentKeyword)) record.keywords!.push(currentKeyword);
+          // Price drop
+          if (priceVal < record.lastPrice) {
+              record.priceDrops.push({ date: now, old: record.lastPrice, new: priceVal });
+              dropsThisScan.push({ title: item.title, old: record.lastPrice, newPrice: priceVal });
+              record.lowestPrice = Math.min(record.lowestPrice, priceVal);
+          }
+          // Showing up in search again means it's listed: revive a "ghost"
+          record.isSold = false;
+          record.isReserved = false;
+          record.lastPrice = priceVal;
+          record.lastSeen = now;
+          next[item.url] = record;
+          touchedUrls.add(item.url);
       });
+
+      // 3. GHOST CANDIDATES: items for this keyword that vanished from the fresh
+      // scan. Don't guess "sold" from absence — check their real status
+      // (verifyGhostItems), since Wallapop never returns reserved items in search
+      // results at all, so "missing" just as often means reserved. Capped to the
+      // most recently seen ones so a big history doesn't hammer Wallapop.
+      const ghostCandidates = Object.values(next)
+          .filter(r => r.keywords?.includes(currentKeyword) && !foundUrls.has(r.url) && !r.isSold && !r.isReserved)
+          .sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0))
+          .slice(0, MAX_GHOST_CHECKS_PER_SCAN)
+          .map(r => r.url);
+
+      // 4. Save only what this scan touched (it used to re-upload the entire history)
+      if (touchedUrls.size > 0 || createdUrls.size > 0) {
+          commitHistory(next);
+          db.upsertHistoryItems([...touchedUrls].map(u => toHistoryDbRow(next[u])) as any);
+          db.upsertHistoryItems([...createdUrls].map(u => toHistoryDbRow(next[u])) as any, { insertOnly: true });
+      }
 
       if (ghostCandidates.length > 0) verifyGhostItems(ghostCandidates);
 
@@ -1148,46 +1172,48 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
   // Checks each "missing from this scan" item's REAL current status directly
   // (reserved / sold / removed / still active) instead of assuming it sold.
   // Shared network call: checks each URL's real current status against Wallapop.
+  // The API checks at most 200 urls per request, so longer lists go in chunks.
   const verifyItemStatuses = async (urls: string[]): Promise<{ url: string; status: string }[]> => {
       const { data: { session } } = await supabase.auth.getSession();
       const token = session?.access_token;
       if (!token) return [];
 
-      const resp = await fetch(`${API_URL}/api/verify-items`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ urls }),
-      });
-      if (!resp.ok) return [];
-      const { results } = await resp.json();
-      return results || [];
+      const all: { url: string; status: string }[] = [];
+      for (let i = 0; i < urls.length; i += 200) {
+          const resp = await fetch(`${API_URL}/api/verify-items`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ urls: urls.slice(i, i + 200) }),
+          });
+          if (!resp.ok) break;
+          const { results } = await resp.json();
+          all.push(...(results || []));
+      }
+      return all;
   };
 
   const verifyGhostItems = async (urls: string[]) => {
       try {
           const results = await verifyItemStatuses(urls);
-          setHistory(prev => {
-              const next = { ...prev };
-              let changed = false;
-              for (const r of results) {
-                  const record = next[r.url];
-                  if (!record) continue;
-                  if (r.status === 'reserved' && !record.isReserved) {
-                      record.isReserved = true;
-                      changed = true;
-                  } else if ((r.status === 'sold' || r.status === 'removed') && !record.isSold) {
-                      record.isSold = true;
-                      changed = true;
-                  }
-                  // 'active' or 'unknown' -> leave alone; it's still listed, just outside this scan
+          // Read history AFTER the network wait, so a scan that finished meanwhile isn't lost
+          const next = { ...historyRef.current };
+          const changedUrls: string[] = [];
+          for (const r of results) {
+              const old = next[r.url];
+              if (!old) continue;
+              if (r.status === 'reserved' && !old.isReserved) {
+                  next[r.url] = { ...old, isReserved: true };
+                  changedUrls.push(r.url);
+              } else if ((r.status === 'sold' || r.status === 'removed') && !old.isSold) {
+                  next[r.url] = { ...old, isSold: true };
+                  changedUrls.push(r.url);
               }
-              if (changed) {
-                  const dbItems: Record<string, any> = {};
-                  for (const h of Object.values(next)) dbItems[h.url] = toHistoryDbRow(h);
-                  db.batchUpsertHistory(dbItems as any);
-              }
-              return changed ? next : prev;
-          });
+              // 'active' or 'unknown' -> leave alone; it's still listed, just outside this scan
+          }
+          if (changedUrls.length > 0) {
+              commitHistory(next);
+              db.upsertHistoryItems(changedUrls.map(u => toHistoryDbRow(next[u])) as any);
+          }
       } catch (e) {
           console.error('verifyGhostItems failed', e);
       }
@@ -1342,68 +1368,83 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
     ));
   };
   // --- SSE SCRAPE HELPER ---
-  const runSSEScrape = (tab: typeof searchTabs[0]): Promise<any[]> => {
-    return new Promise(async (resolve, reject) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      const token = session?.access_token;
-      if (!token) return reject(new Error('Not authenticated'));
+  // Streams /api/scrape. EventSource can't send the Authorization header, so the SSE
+  // stream is read from fetch() by hand. A watchdog aborts the request if the server
+  // goes quiet for SCAN_STALL_MS, so a hung connection can't leave the app stuck on
+  // "HUNTING..." forever. The cancel button aborts it through scanAbortRef.
+  const scanAbortRef = useRef<AbortController | null>(null);
+  const runSSEScrape = async (tab: typeof searchTabs[0]): Promise<any[]> => {
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token;
+    if (!token) throw new Error('Not authenticated');
 
-      const params = new URLSearchParams({
-        keyword: tab.keyword,
-        minPrice: tab.minPrice,
-        maxPrice: tab.maxPrice,
-        depth: String(tab.depth),
-        mustInclude: tab.mustInclude,
-        deepScan: String(tab.deepScan),
-        sortBy: tab.searchMode,
-      });
+    const params = new URLSearchParams({
+      keyword: tab.keyword,
+      minPrice: tab.minPrice,
+      maxPrice: tab.maxPrice,
+      depth: String(tab.depth),
+      mustInclude: tab.mustInclude,
+      deepScan: String(tab.deepScan),
+      sortBy: tab.searchMode,
+    });
 
-      const es = new EventSource(`${API_URL}/api/scrape?${params}`, {});
+    const controller = new AbortController();
+    scanAbortRef.current = controller;
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const kick = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => controller.abort('stalled'), SCAN_STALL_MS);
+    };
+    kick();
 
-      // EventSource doesn't support custom headers natively.
-      // We use a regular fetch with a custom header instead.
-      es.close();
-
+    try {
       const response = await fetch(`${API_URL}/api/scrape?${params}`, {
         headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
       });
-      if (!response.ok || !response.body) return reject(new Error('Scrape request failed'));
+      if (!response.ok || !response.body) throw new Error('Scrape request failed');
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
 
-      const pump = async () => {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const parts = buffer.split('\n\n');
-          buffer = parts.pop() || '';
-          for (const part of parts) {
-            const line = part.replace(/^data: /, '').trim();
-            if (!line) continue;
-            try {
-              const msg = JSON.parse(line);
-              if (msg.type === 'progress') {
-                setProgressMsg(msg.message);
-                setProgressPct(msg.percent);
-              } else if (msg.type === 'results') {
-                resolve(msg.data);
-                return;
-              } else if (msg.type === 'error') {
-                reject(new Error(msg.error));
-                return;
-              }
-            } catch { /* ignore malformed lines */ }
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        kick();
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const part of parts) {
+          const line = part.replace(/^data: /, '').trim();
+          if (!line) continue;
+          let msg: any;
+          try { msg = JSON.parse(line); } catch { continue; /* ignore malformed lines */ }
+          if (msg.type === 'progress') {
+            setProgressMsg(msg.message);
+            setProgressPct(msg.percent);
+          } else if (msg.type === 'results') {
+            reader.cancel().catch(() => {});
+            return msg.data;
+          } else if (msg.type === 'error') {
+            throw new Error(msg.error);
           }
         }
-        reject(new Error('Stream ended without results'));
-      };
-
-      pump().catch(reject);
-    });
+      }
+      throw new Error('Stream ended without results');
+    } catch (e: any) {
+      if (controller.signal.aborted) {
+        throw new Error(controller.signal.reason === 'cancelled'
+          ? 'Scan cancelled'
+          : `Scan stalled: no word from the server for ${SCAN_STALL_MS / 1000} seconds`);
+      }
+      throw e;
+    } finally {
+      clearTimeout(watchdog);
+      if (scanAbortRef.current === controller) scanAbortRef.current = null;
+    }
   };
+  const isCancelError = (e: unknown) => e instanceof Error && e.message === 'Scan cancelled';
 
   // --- SCANNING LOGIC ---
   const runScan = async () => {
@@ -1453,8 +1494,12 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
       notify(scanSettings.notifyOnCompletion, 'Scan complete', `Found ${results.length} item(s) for "${currentSearchTab.keyword}"`);
     } catch (e) {
       console.error(e);
-      setProgressMsg("Error during scan.");
-      notify(scanSettings.notifyOnErrors, 'Scan failed', `Error scanning "${currentSearchTab.keyword}"`);
+      if (isCancelError(e)) {
+        setProgressMsg('Scan cancelled');
+      } else {
+        setProgressMsg(e instanceof Error && e.message.startsWith('Scan stalled') ? e.message : 'Error during scan.');
+        notify(scanSettings.notifyOnErrors, 'Scan failed', `Error scanning "${currentSearchTab.keyword}"`);
+      }
     } finally {
       setLoading(false);
       setStartTime(null);
@@ -1462,22 +1507,8 @@ const handleLoadPinnedSearch = (pinned: SearchTab) => {
     }
   };
 
-  // --- TRUST SCORE CALCULATION ---
-const calculateTrustScore = (rating: number, reviews: number): number => {
-  if (reviews === 0) return 30; // No history = low trust
-  const baseScore = (rating / 5) * 70; // 0-70 from rating
-  const reviewBonus = Math.min(Math.log10(reviews + 1) * 20, 30); // Up to +30 from reviews
-  return Math.min(Math.round(baseScore + reviewBonus), 100);
-};
-
-// --- SMART VARIANT DETECTION ---
-const detectProductType = (keyword: string): 'iphone' | 'macbook' | 'generic' => {
-  const kw = keyword.toLowerCase();
-  if (kw.includes('iphone')) return 'iphone';
-  if (kw.includes('macbook') || kw.includes('mac')) return 'macbook';
-  return 'generic';
-};
-
+// --- SMART VARIANT DETECTION (Intel tab) ---
+// detectProductType and the trust score now live in src/lib/scoring.ts
 const extractVariants = (items: any[], productType: string) => {
   const segments: Record<string, any> = {};
   
@@ -1598,84 +1629,13 @@ const calculateMarketStatus = (prices: number[]) => {
 };
 
 
-// --- 🧠 ADVANCED MATH: IQR & Z-SCORE (PYTHON PORT) ---
-  // Standalone so the mobile quick-search view can score its own ad-hoc result set too.
-  const computeHunterScores = (items: any[], historyMap: Record<string, any>) => {
-      if (items.length === 0) return [];
-
-      // 1. FILTERING: Interquartile Range (IQR) to remove Scams/Outliers
-      // We first sort all valid prices
-      const validPrices = items
-        .map(i => parseFloat(i.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0'))
-        .filter(p => p > 0)
-        .sort((a,b) => a - b);
-
-      let lowerBound = 0, upperBound = Infinity;
-
-      if (validPrices.length > 4) {
-          const q1 = validPrices[Math.floor((validPrices.length / 4))];
-          const q3 = validPrices[Math.floor((validPrices.length * (3 / 4)))];
-          const iqr = q3 - q1;
-          // Math: Remove prices that are unnaturally low (scams) or high (scalpers)
-          lowerBound = q1 - (1.5 * iqr);
-          upperBound = q3 + (1.5 * iqr);
-      }
-
-      // 2. STATISTICS: Calculate Mean & Standard Deviation of "Real" items
-      const realItems = validPrices.filter(p => p >= lowerBound && p <= upperBound);
-      const mean = realItems.reduce((a,b) => a+b, 0) / (realItems.length || 1);
-      const variance = realItems.reduce((a,b) => a + Math.pow(b - mean, 2), 0) / (realItems.length || 1);
-      const stdDev = Math.sqrt(variance) || 1;
-
-      // Weight sliders in Settings (weightPrice/weightFreshness/weightDemand) previously
-      // saved to Supabase but were never actually read anywhere — the score was hardcoded.
-      // Now the three sub-scores below are blended by those weights, and the breakdown
-      // (see scoreBreakdownFor) shows the reader exactly what each contributed.
-      const totalWeight = (weightPrice + weightFreshness + weightDemand) || 1;
-
-      return items.map(item => {
-          const price = parseFloat(item.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0');
-
-          // Flag if it was removed by IQR
-          const isOutlier = price < lowerBound || price > upperBound;
-
-          // Sub-score 1: PRICE — z-score standing vs. the rest of this search (lower price = higher score)
-          const zScore = (price - mean) / stdDev;
-          const priceSub = Math.max(0, Math.min(10, 5 - (zScore * 2.5)));
-
-          // Sub-score 2: FRESHNESS — how recently it was listed
-          const minutesAgo = item.minutes_ago === 999999 ? null : item.minutes_ago;
-          const freshnessSub = minutesAgo == null ? 5 :
-              minutesAgo < 60 ? 10 :
-              minutesAgo < 360 ? 8 :
-              minutesAgo < 1440 ? 6 :
-              minutesAgo < 4320 ? 4 :
-              minutesAgo < 10080 ? 2 : 1;
-
-          // Sub-score 3: DEMAND — views + likes, capped at 10
-          const demandSub = Math.max(0, Math.min(10, (item.views || 0) / 40 + (item.likes || 0) / 2));
-
-          const blended = (priceSub * weightPrice + freshnessSub * weightFreshness + demandSub * weightDemand) / totalWeight;
-          const score = Math.max(0, Math.min(10, Math.round(blended * 10) / 10));
-
-          // History check
-          const hist = historyMap[item.url];
-          const hasPriceDrop = hist && hist.lastPrice < hist.firstPrice;
-          const dropAmount = hasPriceDrop ? hist.firstPrice - hist.lastPrice : 0;
-
-          return {
-              ...item,
-              hunterScore: isOutlier ? 0 : score,
-              scoreBreakdown: { price: Math.round(priceSub * 10) / 10, freshness: freshnessSub, demand: Math.round(demandSub * 10) / 10 },
-              trustScore: calculateTrustScore(item.sellerRating, item.sellerReviews), // ✅ NOW CALCULATED
-              isRisky: calculateTrustScore(item.sellerRating, item.sellerReviews) < 40, // ✅ NOW ACCURATE
-              isOutlier,
-              hasPriceDrop,
-              dropAmount,
-              cleanPrice: price // Store numeric price for graphs
-          };
-      });
-  };
+// --- 🧠 HUNTER SCORE ---
+  // The math lives in src/lib/scoring.ts (pure and tested): price is compared with
+  // the same model/storage/condition, freshness uses each listing's real age.
+  const scoreWeights = useMemo(
+    () => ({ price: weightPrice, freshness: weightFreshness, demand: weightDemand }),
+    [weightPrice, weightFreshness, weightDemand]
+  );
 
   // Shared score-breakdown popover — anchored under whichever bubble is clicked,
   // reused by every card type (Grid/Fresh/Table/Mobile) instead of duplicating markup.
@@ -1767,9 +1727,11 @@ const calculateMarketStatus = (prices: number[]) => {
     }).length;
   };
 
+  // Re-scores when the weights change (sliders used to do nothing until the next
+  // scan) and every minute via `now`, so freshness keeps up with real time.
   const scoredItems = useMemo(
-    () => computeHunterScores(currentSearchTab.items, history),
-    [currentSearchTab.items, history]
+    () => computeHunterScores(currentSearchTab.items, history, scoreWeights, currentSearchTab.keyword, now),
+    [currentSearchTab.items, currentSearchTab.keyword, history, scoreWeights, now]
   );
 
   // --- 📱 MOBILE QUICK SEARCH ---
@@ -1824,7 +1786,7 @@ const calculateMarketStatus = (prices: number[]) => {
       // count toward price-drop detection, History, and Intel too, not just a
       // disposable one-off lookup.
       updateHistory(raw, kw);
-      const scored = computeHunterScores(raw, history).sort((a, b) => (b.hunterScore || 0) - (a.hunterScore || 0));
+      const scored = computeHunterScores(raw, historyRef.current, scoreWeights, kw, Date.now()).sort((a, b) => (b.hunterScore || 0) - (a.hunterScore || 0));
       setMobileResults(scored);
       setMobileRecentSearches(prev => [kw, ...prev.filter(k => k !== kw)].slice(0, 6));
     } catch (e: any) {
@@ -1841,12 +1803,12 @@ const calculateMarketStatus = (prices: number[]) => {
     switch (mobileSortKey) {
       case 'price_asc': list.sort((a, b) => (a.cleanPrice || 0) - (b.cleanPrice || 0)); break;
       case 'price_desc': list.sort((a, b) => (b.cleanPrice || 0) - (a.cleanPrice || 0)); break;
-      case 'newest': list.sort((a, b) => (a.minutes_ago ?? 999999) - (b.minutes_ago ?? 999999)); break;
+      case 'newest': list.sort((a, b) => (liveAgeMinutes(a, now) ?? Infinity) - (liveAgeMinutes(b, now) ?? Infinity)); break;
       case 'views': list.sort((a, b) => (b.views || 0) - (a.views || 0)); break;
       default: list.sort((a, b) => (b.hunterScore || 0) - (a.hunterScore || 0));
     }
     return list;
-  }, [mobileResults, mobileSortKey, mobileReservedOnly]);
+  }, [mobileResults, mobileSortKey, mobileReservedOnly, now]);
 
   // Condensed version of the desktop "Intel" tab, scoped to the quick-search result set
   const mobileIntel = useMemo(() => {
@@ -1886,7 +1848,7 @@ const calculateMarketStatus = (prices: number[]) => {
   return scoredItems.filter(item => {
     // 1. Existing checks (Blacklist, Fresh limit, Text search, etc.)
     if (sellerBlacklist.includes(item.sellerName)) return false;
-    if (activeTab === 'fresh' && item.minutes_ago > 720) return false;
+    if (activeTab === 'fresh' && (item.ageMinutes == null || item.ageMinutes > 720)) return false;
 
     if (localFilterText) {
         const search = localFilterText.toLowerCase();
@@ -1906,17 +1868,17 @@ const calculateMarketStatus = (prices: number[]) => {
 });
 // ⚠️ IMPORTANT: Add 'showGoodOnly' to the dependency array at the end!
 // }, [scoredItems, activeTab, ..., showGoodOnly]); 
-  }, [scoredItems, activeTab, localFilterText, searchDescription, showHot, showReserved,showGoodOnly]);
+  }, [scoredItems, sellerBlacklist, activeTab, localFilterText, searchDescription, showHot, showReserved, showGoodOnly]);
 
   const sortedItems = useMemo(() => {
     const getPriceVal = (p: string) => parseFloat(p.replace(/[^0-9,.]/g, '').replace(',', '.') || '0');
     return [...filteredItems].sort((a, b) => {
-        if (activeTab === 'fresh') return (a.minutes_ago || 0) - (b.minutes_ago || 0);
+        if (activeTab === 'fresh') return (a.ageMinutes ?? Infinity) - (b.ageMinutes ?? Infinity);
         let valA, valB;
         if (sortKey === 'hunter_score') { valA = a.hunterScore; valB = b.hunterScore; return sortAsc ? valA - valB : valB - valA; }
         switch (sortKey) {
             case 'price': valA = getPriceVal(a.price); valB = getPriceVal(b.price); return sortAsc ? valA - valB : valB - valA;
-            case 'time': valA = a.minutes_ago || 999999; valB = b.minutes_ago || 999999; return sortAsc ? valA - valB : valB - valA; 
+            case 'time': valA = a.ageMinutes ?? 999999; valB = b.ageMinutes ?? 999999; return sortAsc ? valA - valB : valB - valA; 
             case 'views': valA = a.views || 0; valB = b.views || 0; return sortAsc ? valA - valB : valB - valA;
             case 'rating': valA = a.sellerRating || 0; valB = b.sellerRating || 0; return sortAsc ? valA - valB : valB - valA;
             default: return 0;
@@ -1944,10 +1906,10 @@ const calculateMarketStatus = (prices: number[]) => {
     
     // 1. Stagnation Matrix
     const stagnationMatrix = filteredItems.map(i => ({ 
-        x: parseFloat((i.minutes_ago / 60 / 24).toFixed(1)),
+        x: parseFloat(((i.ageMinutes ?? 999999) / 60 / 24).toFixed(1)),
         y: parseFloat(i.price.replace(/[^0-9,.]/g, '').replace(',', '.') || '0'),
         name: i.title,
-        status: i.minutes_ago < 1440 ? 'Fresh' : i.minutes_ago > 43200 ? 'Stale' : 'Normal'
+        status: (i.ageMinutes ?? 999999) < 1440 ? 'Fresh' : (i.ageMinutes ?? 999999) > 43200 ? 'Stale' : 'Normal'
     })).filter(d => d.y > 0 && d.x < 365);
     
     // 2. Alpha Graph (Demand Scatter)
@@ -1971,7 +1933,7 @@ const calculateMarketStatus = (prices: number[]) => {
     // 4. Drop Zone (Time Distribution) - ✅ ADDED BACK (Fixes the crash)
     const timeBins: any = {};
     filteredItems.forEach(i => {
-        const hour = Math.floor((i.minutes_ago || 0) / 60);
+        const hour = Math.floor((i.ageMinutes ?? 999999) / 60);
         if (hour < 24) timeBins[hour] = (timeBins[hour] || 0) + 1;
     });
     const timeDistData = Object.keys(timeBins).map(h => ({ name: `${h}h ago`, count: timeBins[h] })).sort((a,b) => parseInt(a.name) - parseInt(b.name));
@@ -2007,17 +1969,51 @@ const calculateMarketStatus = (prices: number[]) => {
   return (
     <div className="flex h-screen bg-void text-ink font-sans">
 
+      {/* Database problems: saves used to fail silently */}
+      {dbErrors.length > 0 && (
+        <div role="alert" className="fixed bottom-4 right-4 z-[70] w-[min(92vw,380px)] space-y-2">
+          {dbErrors.map(e => {
+            const { title, why } = describeDbError(e);
+            return (
+              <div key={e.context} className="flex items-start gap-3 rounded-xl border border-red-700 bg-red-950/95 p-3 text-sm text-red-200 shadow-2xl">
+                <div className="flex-1 min-w-0">
+                  <div className="font-bold">{title}</div>
+                  <div className="text-red-300 break-words">{why}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDbErrors(prev => prev.filter(x => x.context !== e.context))}
+                  aria-label="Dismiss"
+                  className="flex-none rounded-md p-1.5 text-red-300 hover:bg-red-900/60"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* 🏰 EMPIRE: full-screen overlay */}
       {activeSection === 'empire' && (
         <div className="absolute inset-0 z-50 overflow-auto">
-          <Suspense fallback={<div className="h-full w-full flex items-center justify-center bg-void text-inkfaint">Loading Empire…</div>}>
-            <InvestmentTracker
-              darkMode={true}
-              onBack={() => setActiveSection('hunter')}
-              pendingItem={pendingEmpireItem}
-              onConsumePendingItem={() => setPendingEmpireItem(null)}
-              onViewHistory={viewPriceHistory}
-            />
+          <Suspense fallback={<div className="h-full w-full flex items-center justify-center bg-void text-inksoft">Loading CompuSam…</div>}>
+            {empireTab === 'hq' ? (
+              <CompusamHQ onBack={() => setActiveSection('hunter')} onOpenVault={() => setEmpireTab('vault')} />
+            ) : (
+              <div className="min-h-full bg-void">
+                <div className="border-b border-line bg-panel px-4 sm:px-8 py-2">
+                  <button type="button" onClick={() => setEmpireTab('hq')} className="min-h-[40px] text-sm text-ink2 hover:text-ink">← CompuSam HQ</button>
+                </div>
+                <InvestmentTracker
+                  darkMode={true}
+                  onBack={() => setActiveSection('hunter')}
+                  pendingItem={pendingEmpireItem}
+                  onConsumePendingItem={() => setPendingEmpireItem(null)}
+                  onViewHistory={viewPriceHistory}
+                />
+              </div>
+            )}
           </Suspense>
         </div>
       )}
@@ -2063,7 +2059,7 @@ const calculateMarketStatus = (prices: number[]) => {
             </button>
 
             <button
-                onClick={() => { setActiveSection('empire'); setMobileSidebarOpen(false); }}
+                onClick={() => { setEmpireTab('hq'); setActiveSection('empire'); setMobileSidebarOpen(false); }}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all ${
                     activeSection === 'empire' 
                     ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-900/50' 
@@ -2072,8 +2068,8 @@ const calculateMarketStatus = (prices: number[]) => {
             >
                 <Crown size={20} strokeWidth={2} />
                 <div className="text-left leading-tight">
-                    <div className="font-bold">The Empire</div>
-                    <div className="text-[10px] opacity-70">Pipeline & Vault</div>
+                    <div className="font-bold">CompuSam</div>
+                    <div className="text-[10px] opacity-70">Team, desk & Vault</div>
                 </div>
             </button>
         </div>
@@ -2307,6 +2303,7 @@ const calculateMarketStatus = (prices: number[]) => {
                     {(loading || queueProcessing) && (
                         <button 
                             onClick={async () => {
+                                scanAbortRef.current?.abort('cancelled');
                                 setCancelRequested(true);
                                 setScanQueue([]);
                                 setQueueProcessing(false);
@@ -4369,7 +4366,7 @@ const calculateMarketStatus = (prices: number[]) => {
                                     <span className="flex items-center space-x-1"><span>👁️</span><span>{item.views}</span></span>
                                     <span className="flex items-center space-x-1"><span>❤️</span><span>{item.likes}</span></span>
                                 </div>
-                                <span className="text-amber-500 font-bold">{item.minutes_ago < 60 ? '🔥 NEW' : ''}</span>
+                                <span className="text-amber-500 font-bold">{item.ageMinutes != null && item.ageMinutes < 60 ? '🔥 NEW' : ''}</span>
                             </div>
                             {renderSparkline(item.url) && <div className="pt-2">{renderSparkline(item.url)}</div>}
                             {getUnsoldCountForTitle(item.title) > 0 && (
@@ -4422,7 +4419,7 @@ const calculateMarketStatus = (prices: number[]) => {
             const views = compareItems.map(i => i.views ?? 0);
             const likes = compareItems.map(i => i.likes ?? 0);
             const ratings = compareItems.map(i => i.sellerRating ?? 0);
-            const ages = compareItems.map(i => i.minutes_ago === 999999 ? Infinity : (i.minutes_ago ?? Infinity));
+            const ages = compareItems.map(i => liveAgeMinutes(i, now) ?? Infinity);
             const winners = {
               price: bestIdx(prices, false),
               score: bestIdx(scores, true),

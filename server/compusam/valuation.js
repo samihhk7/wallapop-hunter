@@ -1,0 +1,157 @@
+// What a listing IS (product, model, variant, condition) and what it's WORTH.
+// Pure functions — no database, no network — so they can be tested directly.
+//
+// The app's Hunter Score (src/lib/scoring.ts) ranks listings within one search;
+// this module answers a different question for the agents: "if we bought this,
+// what would a working one resell for?". The iPhone/MacBook parsing follows the
+// same rules as scoring.ts so both sides group listings the same way.
+
+const W = 'a-z0-9áéíóúüñ';
+const word = (s) => new RegExp(`(?:^|[^${W}])(?:${s})(?=$|[^${W}])`, 'i');
+
+export function productTypeOf(text) {
+  const t = (text || '').toLowerCase();
+  if (/iphone/.test(t)) return 'iphone';
+  if (/macbook/.test(t)) return 'macbook';
+  if (/ipad/.test(t)) return 'ipad';
+  if (/airpods/.test(t)) return 'airpods';
+  if (/steam\s*deck/.test(t)) return 'steamdeck';
+  if (/switch/.test(t) && /nintendo|oled|lite/.test(t)) return 'switch';
+  if (word('ps5|playstation\\s*5').test(t)) return 'ps5';
+  if (/thinkpad/.test(t)) return 'thinkpad';
+  return 'generic';
+}
+
+function storageOf(t) {
+  const tb = t.match(/(?:^|\D)([12])\s*tb(?![a-z])/i);
+  if (tb) return `${tb[1]}TB`;
+  const gb = t.match(/(?:^|\D)(16|32|64|128|256|512)\s*gb(?![a-z])/i);
+  return gb ? `${gb[1]}GB` : null;
+}
+
+// model: the coarse group ("iphone 13"); variant: the fine one ("iphone 13 128GB").
+// Either is null when the title doesn't say.
+export function modelAndVariant(title, type = productTypeOf(title)) {
+  const t = (title || '').toLowerCase().replace(/\s+/g, ' ');
+  let model = null, variant = null;
+
+  switch (type) {
+    case 'iphone': {
+      const m = t.match(/iphone\s*(\d{1,2}\s*pro\s*max|\d{1,2}\s*pro|\d{1,2}\s*plus|\d{1,2}\s*mini|\d{1,2}e?|se|xs\s*max|xs|xr|x)(?![a-z0-9])/i);
+      if (m) {
+        model = 'iphone ' + m[1].replace(/\s+/g, ' ').trim();
+        const s = storageOf(t);
+        variant = s ? `${model} ${s}` : null;
+      }
+      break;
+    }
+    case 'macbook': {
+      const kind = /\bair\b/.test(t) ? 'macbook air' : /\bpro\b/.test(t) ? 'macbook pro' : 'macbook';
+      const chipM = t.match(/\bm([1-4])(\s*(pro|max))?\b/);
+      const yearM = t.match(/\b(20[0-2]\d)\b/);
+      const chip = chipM ? `m${chipM[1]}${chipM[3] ? ' ' + chipM[3] : ''}` : yearM ? yearM[1] : null;
+      const sizeM = t.match(/\b(1[1-7])(?:[.,]\d)?\s*(?:"|''|”|pulgadas|pulg|inch|in\b)/);
+      model = chip ? `${kind} ${chip}` : kind;
+      variant = chip && sizeM ? `${model} ${sizeM[1]}in` : null;
+      break;
+    }
+    case 'ipad': {
+      const m = t.match(/ipad\s*(pro\s*(?:11|12[.,]9|13)|air\s*\d?|mini\s*\d?|\d{1,2}(?:ª|a|th)?(?:\s*gen)?)/);
+      if (m) {
+        model = 'ipad ' + m[1].replace(/(ª|a|th)?\s*gen$/, '').replace(/ª|th$/, '').trim();
+        const s = storageOf(t);
+        variant = s ? `${model} ${s}` : null;
+      } else model = 'ipad';
+      break;
+    }
+    case 'airpods': {
+      model = /pro\s*2|pro\s*\(?2/.test(t) ? 'airpods pro 2' : /pro/.test(t) ? 'airpods pro' : /max/.test(t) ? 'airpods max'
+        : /airpods\s*(3|4)/.test(t) ? `airpods ${t.match(/airpods\s*(3|4)/)[1]}` : 'airpods';
+      variant = model;
+      break;
+    }
+    case 'switch': {
+      model = /oled/.test(t) ? 'switch oled' : /lite/.test(t) ? 'switch lite' : 'switch';
+      variant = model;
+      break;
+    }
+    case 'ps5': {
+      model = /digital/.test(t) ? 'ps5 digital' : /slim/.test(t) ? 'ps5 slim' : /\bpro\b/.test(t) ? 'ps5 pro' : 'ps5';
+      variant = model;
+      break;
+    }
+    case 'steamdeck': {
+      model = /oled/.test(t) ? 'steam deck oled' : 'steam deck';
+      const s = storageOf(t);
+      variant = s ? `${model} ${s}` : null;
+      break;
+    }
+    case 'thinkpad': {
+      const m = t.match(/\b([txlep]\d{2,3}s?|x1\s*carbon(?:\s*gen\s*\d+)?|x1\s*yoga)\b/);
+      model = m ? `thinkpad ${m[1].replace(/\s+/g, ' ')}` : 'thinkpad';
+      variant = model;
+      break;
+    }
+    default:
+      break;
+  }
+  return { model, variant };
+}
+
+// Sold as broken / for parts. Title only: descriptions often say "nada roto".
+const BROKEN_RE = word('para piezas|de piezas|despiece|no enciende|no funciona|no carga|averiad[oa]s?|rot[oa]s?|defectuos[oa]s?|broken|for parts|faulty|pantalla rota|cristal roto');
+export function isBroken(title) {
+  return BROKEN_RE.test(title || '');
+}
+
+// Listings the team must never buy, whatever the price.
+const RED_FLAGS = [
+  [word('icloud|bloquead[oa]|cuenta google|frp|mdm|reportad[oa]|blacklist|lista negra'), 'locked or reported'],
+  [word('r[eé]plica|imitaci[oó]n|falso|clon|no es original|copia'), 'not genuine'],
+  [word('solo caja|caja vac[ií]a|sin placa|carcasa vac[ií]a'), 'box or shell only'],
+  [word('busco|compro|cambio por|se cambia'), 'wanted ad or swap'],
+];
+export function redFlag(title, description = '') {
+  const text = `${title || ''} ${description || ''}`;
+  for (const [re, reason] of RED_FLAGS) if (re.test(text)) return reason;
+  return null;
+}
+
+export function median(values) {
+  const s = values.filter(v => Number.isFinite(v)).sort((a, b) => a - b);
+  if (s.length === 0) return null;
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+export const round5 = (n) => Math.round(n / 5) * 5;
+export const floor5 = (n) => Math.floor(n / 5) * 5;
+
+// What a WORKING unit sells for, from comparable listings.
+// comps: [{ price, isReserved }] — working units of the same variant (or model).
+// Asking prices run optimistic; reserved listings are the closest thing Wallapop
+// shows to a real sale price, so with 3+ of them their median wins.
+export function marketValue(comps, minComparables = 5) {
+  const priced = comps.filter(c => c.price > 0);
+  if (priced.length < minComparables) return null;
+  const rawMedian = median(priced.map(c => c.price));
+  // Drop the junk tails (scam-cheap, fantasy-expensive) before the real median
+  const kept = priced.filter(c => c.price >= rawMedian * 0.5 && c.price <= rawMedian * 1.8);
+  const askingMedian = median(kept.map(c => c.price));
+  const reserved = kept.filter(c => c.isReserved);
+  const reservedMedian = reserved.length >= 3 ? median(reserved.map(c => c.price)) : null;
+  const market = reservedMedian ?? askingMedian * 0.95;
+  const prices = kept.map(c => c.price).sort((a, b) => a - b);
+  const q1 = prices[Math.floor(prices.length / 4)], q3 = prices[Math.floor(prices.length * 3 / 4)];
+  const spread = askingMedian ? (q3 - q1) / askingMedian : 1;
+  const confidence = kept.length >= 12 && spread < 0.3 ? 'high' : kept.length >= minComparables && spread < 0.5 ? 'medium' : 'low';
+  return {
+    market: Math.round(market),
+    // List a little under the market so it sells within about a week
+    resale: round5(market * 0.97),
+    comparables: kept.length,
+    reservedCount: reserved.length,
+    spread: Math.round(spread * 100) / 100,
+    confidence,
+  };
+}

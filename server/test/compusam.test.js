@@ -1,0 +1,148 @@
+// CompuSam's decision logic. Run with: npm test (from server/)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { productTypeOf, modelAndVariant, isBroken, redFlag, marketValue } from '../compusam/valuation.js';
+import { diagnose } from '../compusam/repairs.js';
+import { priceDeal, evaluateCounter, firstOfferMessage, shortName } from '../compusam/negotiation.js';
+import { haversineKm, logisticsFor, planRun, nextPickupSlot } from '../compusam/routing.js';
+import { monthSummary, parseVaultDate, bestProducts, averageNet } from '../compusam/money.js';
+
+// ─── Valuation ──────────────────────────────────────────────
+test('recognises products, models and variants', () => {
+  assert.equal(productTypeOf('Nintendo Switch OLED blanca'), 'switch');
+  assert.equal(productTypeOf('PS5 digital'), 'ps5');
+  assert.deepEqual(modelAndVariant('iPhone 13 Pro 256GB grafito'), { model: 'iphone 13 pro', variant: 'iphone 13 pro 256GB' });
+  assert.deepEqual(modelAndVariant('MacBook Air M1 13" 8GB 256GB'), { model: 'macbook air m1', variant: 'macbook air m1 13in' });
+  assert.deepEqual(modelAndVariant('AirPods Pro 2ª generación USB-C'), { model: 'airpods pro 2', variant: 'airpods pro 2' });
+  assert.deepEqual(modelAndVariant('Steam Deck OLED 512GB'), { model: 'steam deck oled', variant: 'steam deck oled 512GB' });
+  assert.equal(modelAndVariant('Lenovo ThinkPad T480 i5').model, 'thinkpad t480');
+});
+
+test('broken and red-flag listings', () => {
+  assert.equal(isBroken('MacBook Air M1 pantalla rota'), true);
+  assert.equal(isBroken('iPhone 13 impecable'), false);
+  assert.equal(redFlag('iPhone 12 bloqueado por iCloud'), 'locked or reported');
+  assert.equal(redFlag('AirPods Pro réplica'), 'not genuine');
+  assert.equal(redFlag('Busco iPhone 13'), 'wanted ad or swap');
+  assert.equal(redFlag('iPhone 13 128GB', 'Libre de operador, perfecto estado'), null);
+});
+
+test('market value prefers reserved listings and needs enough comparables', () => {
+  assert.equal(marketValue([{ price: 300 }, { price: 310 }]), null);
+  const asks = [380, 390, 400, 400, 410, 420].map(price => ({ price, isReserved: false }));
+  const v1 = marketValue(asks);
+  assert.equal(v1.market, Math.round(400 * 0.95));
+  const withReserved = [...asks, ...[360, 365, 370].map(price => ({ price, isReserved: true }))];
+  const v2 = marketValue(withReserved);
+  assert.equal(v2.market, 365);
+  assert.equal(v2.reservedCount, 3);
+  // Junk tails don't move the median
+  const v3 = marketValue([...asks, { price: 20 }, { price: 2000 }]);
+  assert.equal(v3.comparables, 6);
+});
+
+// ─── Repairs ────────────────────────────────────────────────
+test('Fixer only takes easy, priced repairs', () => {
+  const ok = diagnose({ title: 'iPhone 13 pantalla rota', description: '', productType: 'iphone', model: 'iphone 13' });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.defect, 'screen');
+  assert.ok(ok.part_cost > 0);
+  assert.equal(diagnose({ title: 'MacBook Pro no enciende', productType: 'macbook', model: 'macbook pro m1' }).ok, false);
+  assert.equal(diagnose({ title: 'iPhone 12 roto', description: 'se mojó', productType: 'iphone', model: 'iphone 12' }).ok, false);
+  assert.equal(diagnose({ title: 'iPhone 11 para piezas', description: '', productType: 'iphone', model: 'iphone 11' }).ok, false, 'unknown fault is not an easy fix');
+});
+
+// ─── Negotiation ────────────────────────────────────────────
+test('offers ~10% under asking, never above the walk-away price', () => {
+  const d = priceDeal({ asking: 310, resale: 380, costs: 12, minNet: 50, maxBuy: 400 });
+  assert.equal(d.ok, true);
+  assert.equal(d.walkAway, 315);          // floor5(380 - 12 - 50)
+  assert.equal(d.offer, 280);             // round5(310 * 0.9)
+  assert.equal(d.expectedNet, 88);
+  const tight = priceDeal({ asking: 340, resale: 380, costs: 12, minNet: 50, maxBuy: 400 });
+  assert.equal(tight.ok, true);
+  assert.ok(tight.offer <= tight.walkAway);
+  assert.ok(tight.expectedNet >= 50);
+  const hopeless = priceDeal({ asking: 450, resale: 380, costs: 12, minNet: 50, maxBuy: 400 });
+  assert.equal(hopeless.ok, false);
+  assert.match(hopeless.reason, /above the most we'd pay/);
+  const capped = priceDeal({ asking: 600, resale: 900, costs: 12, minNet: 50, maxBuy: 400 });
+  assert.equal(capped.ok, false, 'never above the per-item maximum');
+});
+
+test('counter-offers: accept, meet at the ceiling, or walk away', () => {
+  const base = { offer: 280, walkAway: 315, resale: 380, costs: 12 };
+  assert.deepEqual(evaluateCounter({ ...base, counter: 300 }), { action: 'accept', price: 300, expectedNet: 68 });
+  assert.equal(evaluateCounter({ ...base, counter: 335 }).action, 'counter');
+  assert.equal(evaluateCounter({ ...base, counter: 335 }).price, 315);
+  assert.equal(evaluateCounter({ ...base, counter: 400 }).action, 'walk');
+});
+
+test('messages are Spanish, mention the price and the logistics', () => {
+  const pickup = firstOfferMessage({ id: 'a1', title: 'iPhone 13 128GB azul', offer: 290, logistics: 'pickup', city: 'Getafe', kind: 'flip' });
+  assert.match(pickup, /290 €/);
+  const ship = firstOfferMessage({ id: 'a1', title: 'iPhone 13 128GB azul', offer: 290, logistics: 'ship', kind: 'flip' });
+  assert.match(ship, /envío/);
+  const repair = firstOfferMessage({ id: 'b2', title: 'MacBook Air M1 pantalla rota', offer: 230, logistics: 'pickup', kind: 'repair' });
+  assert.match(repair, /reparar|avería/);
+  assert.equal(shortName('iPhone 13 Pro 256GB - Libre - Impecable!!'), 'iPhone 13 Pro 256GB');
+});
+
+// ─── Routing ────────────────────────────────────────────────
+const company = { home_lat: 40.4168, home_lng: -3.7038, max_pickup_km: 30 };
+const getafe = { lat: 40.3083, lng: -3.7327 }, leganes = { lat: 40.3272, lng: -3.7635 }, alcorcon = { lat: 40.3458, lng: -3.8249 };
+const valencia = { lat: 39.4699, lng: -0.3763 };
+
+test('distances and drive-or-ship', () => {
+  const km = haversineKm({ lat: 40.4168, lng: -3.7038 }, getafe);
+  assert.ok(km > 11 && km < 13, `Madrid–Getafe ~12 km straight line, got ${km}`);
+  assert.equal(logisticsFor({ ...getafe, allows_shipping: false }, company).mode, 'pickup');
+  assert.equal(logisticsFor({ ...valencia, allows_shipping: true }, company).mode, 'ship');
+  assert.equal(logisticsFor({ ...valencia, allows_shipping: false }, company).mode, 'unreachable');
+});
+
+test('pickup run visits stops nearest-first and comes back', () => {
+  const start = new Date('2026-12-12T09:30:00Z');
+  const plan = planRun({ lat: 40.4168, lng: -3.7038 }, [
+    { id: 'alcorcon', ...alcorcon }, { id: 'getafe', ...getafe }, { id: 'leganes', ...leganes },
+  ], start);
+  // Leganés (~11 km) is a little closer to central Madrid than Getafe (~12 km)
+  assert.deepEqual(plan.order.map(s => s.id), ['leganes', 'getafe', 'alcorcon']);
+  assert.ok(plan.totalKm > 30 && plan.totalKm < 70, `run of ~${plan.totalKm} km`);
+  assert.ok(plan.order[1].eta > plan.order[0].eta);
+});
+
+test('next pickup slot is a Saturday morning or a weekday evening, in the future', () => {
+  const tuesday = new Date('2026-12-08T12:00:00Z');
+  const slot = nextPickupSlot(tuesday);
+  assert.ok(slot > tuesday);
+  const madrid = new Date(slot.toLocaleString('en-US', { timeZone: 'Europe/Madrid' }));
+  assert.equal(madrid.getDay(), 6);
+  assert.equal(madrid.getHours(), 10);
+  const sunday = new Date('2026-12-13T12:00:00Z');
+  const s2 = new Date(nextPickupSlot(sunday).toLocaleString('en-US', { timeZone: 'Europe/Madrid' }));
+  assert.equal(s2.getDay(), 1);
+  assert.equal(s2.getHours(), 18);
+});
+
+// ─── Money ──────────────────────────────────────────────────
+test('month profit counts this month’s sales, stock counts the unsold', () => {
+  const now = new Date('2026-12-10T12:00:00Z');
+  const vault = [
+    { id: 'a', description: 'iPhone 13 128GB', status: 'SOLD', profit: 70, date: '02/12/2026', purchase_price: 290, parts: 0 },
+    { id: 'b', description: 'iPhone 13 64GB', status: 'SOLD', profit: 55, date: '28/11/2026', purchase_price: 250, parts: 0 },
+    { id: 'c', description: 'MacBook Air M1', status: 'Pending', profit: 0, date: '05/12/2026', purchase_price: 300, parts: 120 },
+    { id: 'd', description: 'iPhone 13 Pro', status: 'SOLD', profit: 90, date: '20/11/2026', purchase_price: 400, parts: 0 },
+  ];
+  // d was bought in November but CompuSam recorded the sale in December
+  const s = monthSummary(vault, { goal: 1500, now, soldDates: { d: '2026-12-09T10:00:00Z' } });
+  assert.equal(s.profit, 160);
+  assert.equal(s.sales, 2);
+  assert.equal(s.stockValue, 420);
+  assert.equal(s.day, 10);
+  assert.equal(s.pace, Math.round(160 / 10 * 31));
+  assert.equal(s.onTrack, false);
+  assert.equal(parseVaultDate('01-04-2025').toISOString().slice(0, 10), '2025-04-01');
+  assert.equal(bestProducts([...vault, { id: 'e', description: 'iPhone 13 256GB', status: 'SOLD', profit: 60, date: '01/12/2026' }])[0].model, 'iphone 13');
+  assert.equal(averageNet(vault), 62, 'falls back with fewer than 5 sales');
+});

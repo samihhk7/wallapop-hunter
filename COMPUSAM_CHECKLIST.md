@@ -1,0 +1,67 @@
+# CompuSam — build checklist
+
+The Empire, reimagined as a company of AI employees that hunt, value, negotiate and
+organise pickups around the clock. You only approve.
+Target: **€1,500 net profit a month** (~24 flips at ~€62 net, ~6 a week).
+Concept prototype: https://claude.ai/artifact/PhBxkLvJa9EDAP891EsYrR
+
+Legend: `[x]` done · `[ ]` to do · **(you)** = needs you (an account, a sign-in, or a decision)
+
+---
+
+## Phase 0 — Setup
+- [x] Repo cloned on the second PC (`C:\Users\samih\code\wallapop-hunter`)
+- [x] `npm install` + `npm run build` pass (baseline)
+
+## Phase 1 — Foundations
+
+### Data you can't afford to lose
+- [x] **F1** Empire deletes actually delete in Supabase. "Reset Data" is now "Delete all data" and really deletes.
+- [x] **F2** Every Empire item gets an ID when it's created; lot fields are saved; Excel import saves the new rows first, then removes the old ones
+- [x] **F2-db** `supabase/migrations/2026-12-compusam-foundations.sql` run in Supabase (2026-12-10)
+- [ ] **F2-check** One item is in the Vault 3 times: "840 G8", sold 01/04/2025 at €70, all created on the import day (2026-08-24). Real 3 units, or duplicates? **(you)**
+- [x] **F3** Price history loads every row — **there were 4,673; only 1,000 were loading** — and only touched rows are saved
+- [x] **F3b** Vanished-listing checks and price-drop alerts actually run (they never fired before)
+- [x] **F4** Database errors are shown on screen, not swallowed in the console
+
+### Security
+- [x] **F5** `INVESTMENTSXMAIN.csv` removed from `public/` and `src/components/vault/`; CSVs in `public/` are git-ignored
+- [ ] **F5-check** After deploy: `wallapop-hunter.vercel.app/INVESTMENTSXMAIN.csv` returns 404; old deployment URLs don't serve it
+- [x] **F6** `/api/verify-items` only fetches Wallapop item links
+- [x] **F6b** Public sign-ups turned off in Supabase (2026-12-10)
+
+### Scanner that can run all day
+- [x] **F7** Timeouts, retries with back-off, 30 s pause after a 429, max 6 requests in flight; scans stop when nobody is waiting; cancel works; stalled scans give up after 90 s
+- [x] **F8** Valuation per model / storage / condition; real deals no longer thrown out as "scams"; freshness from the listing's real age
+
+### Hosting
+- [x] **F9** Railway deploys from GitHub (`main`, root `/server`) — no more `railway up` from the other PC
+- [x] **F9b** Railway region: EU West (Amsterdam), was US West
+- [x] **F9c** The 8 staged Railway changes discarded (an unused "hello world" function template + 3 variables set to the values they already had)
+
+### Can wait
+- [x] Score sliders and seller block take effect immediately
+- [ ] Desktop Hunt bugs: insomnia mode, "Factory Reset"
+- [ ] Remove dead code: `src/components/vault/`, `electron/`, `src/main/`, `src/preload/`
+
+## Phase 2–4 — The company (built 2026-12-10)
+- [x] Tables: `supabase/migrations/2026-12-compusam-agents.sql` (run in Supabase) — company & house rules, searches, listings, appraisals, deals, decisions, events, agent status. Goal **€1,500**, 19 starter searches
+- [x] Engine on the Railway server: each employee on its own timer, heartbeat per employee (`server/compusam/`)
+- [x] **Scout** — 2 searches a minute, newest first, Spain mainland only, price drops re-checked
+- [x] **Appraiser** — values against comparable working units (reserved listings = real demand), skips locked/fake/wanted ads, rejects scam-cheap prices, checks the listing is still live
+- [x] **Fixer** — broken listings with an easy, priced repair (screens, batteries, ports, ThinkPad parts); no board work
+- [x] **Closer** — Spanish offers and counter-replies under the walk-away price; ≤8 on your desk, ≤15 a day, money-at-risk limit, one contact per seller a day
+- [x] **Dispatch** — pickup runs (nearest-first, timed, a message per seller) or "buy with shipping"
+- [x] **Lister** — files purchases in the Vault, writes the resale listing, suggests −5% after 9 days unsold
+- [x] **Ledger** — profit vs goal, pace, stock, pipeline, best earners; morning summary 07:30; daily tidy-up
+- [x] **CompuSam HQ** in the app (Empire): your desk, deals, team, house rules, searches
+- [x] **Telegram bot** — decisions with Approve/Skip, deal follow-ups, /status /pause /resume /goal
+- [x] Tests: `cd server && npm test` (19) · `npm test` (9) · live dry run on real listings
+- [ ] **Turn the team on:** Railway variable `COMPUSAM_ENABLED=true`
+- [ ] **Telegram (you):** @BotFather → `/newbot` → put the token in Railway as `TELEGRAM_BOT_TOKEN` → send your bot `/start <code from HQ › Settings>`
+
+## Phase 5 — Next
+- [ ] Check Fixer's part prices against your supplier (`server/compusam/repairs.js`) **(you)**
+- [ ] Claude reads descriptions and photos (battery health, scratches, iCloud hints) and writes the messages — needs an Anthropic API key **(you)**
+- [ ] Sending messages straight from your Wallapop profile — only if it's safe for the account (today: copy + open chat, you press send)
+- [ ] Ledger learns real part costs and real sale times from closed deals

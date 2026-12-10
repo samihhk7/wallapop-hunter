@@ -3,6 +3,9 @@ import express from 'express';
 import cors from 'cors';
 import pLimit from 'p-limit';
 import { createClient } from '@supabase/supabase-js';
+import { scrapeWallapop, fetchWallapopItemPage, isWallapopItemUrl } from './wallapop.js';
+import { createCompusam, startCompusam } from './compusam/index.js';
+import { answerDecision, dealAction } from './compusam/actions.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -12,29 +15,35 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_KEY
 );
 
-// Per-user cancellation flags for in-progress deep scans
+// The scan currently running for each user, so /api/scan/cancel can stop it
 const activeScans = new Map();
 
 app.use(cors({
   origin: process.env.FRONTEND_URL || 'http://localhost:5173',
   credentials: true,
 }));
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 
 // Verify Supabase JWT and attach user to request
 const auth = async (req, res, next) => {
   const token = req.headers.authorization?.replace('Bearer ', '');
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
 
-  const { data: { user }, error } = await supabase.auth.getUser(token);
-  if (error || !user) return res.status(401).json({ error: 'Invalid token' });
-
-  req.userId = user.id;
-  next();
+  try {
+    const { data: { user }, error } = await supabase.auth.getUser(token);
+    if (error || !user) return res.status(401).json({ error: 'Invalid token' });
+    req.userId = user.id;
+    next();
+  } catch (e) {
+    // Supabase unreachable (e.g. the project is paused). Without this the request
+    // used to hang forever: Express 4 doesn't catch rejected async middleware.
+    console.error('Auth check failed:', e.message);
+    res.status(503).json({ error: 'Login service unavailable' });
+  }
 };
 
 // -------------------------------------------------------
-// SCRAPE  (SSE endpoint)
+// SCRAPE (SSE endpoint)
 // -------------------------------------------------------
 app.get('/api/scrape', auth, async (req, res) => {
   const { keyword, minPrice, maxPrice, depth, mustInclude, deepScan, sortBy } = req.query;
@@ -46,24 +55,33 @@ app.get('/api/scrape', auth, async (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
 
-  const send = (payload) => {
-    res.write(`data: ${JSON.stringify(payload)}\n\n`);
-  };
+  // One state object per scan. A newer scan from the same user replaces it in
+  // activeScans, but this scan keeps its own flag.
+  const scan = { cancelled: false };
+  activeScans.set(userId, scan);
+  const finish = () => { if (activeScans.get(userId) === scan) activeScans.delete(userId); };
 
+  // Client went away (tab closed, cancel, network drop): stop working for nobody.
+  // Listen on the RESPONSE: on current Node, req 'close' fires as soon as the
+  // request has been read, not when the client disconnects.
+  res.on('close', () => {
+    if (!res.writableEnded) scan.cancelled = true;
+    finish();
+  });
+
+  const send = (payload) => {
+    if (!res.writableEnded) res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  };
   const progress = (message, percent) => send({ type: 'progress', message, percent });
   const done = (results) => { send({ type: 'results', data: results }); res.end(); };
   const fail = (error) => { send({ type: 'error', error }); res.end(); };
-
-  // Clean up if client disconnects early
-  req.on('close', () => {
-    activeScans.delete(userId);
-  });
 
   progress('Searching API...', 10);
 
   try {
     const rawResults = await scrapeWallapop({
       keyword, minPrice, maxPrice, sortBy, maxPages,
+      shouldStop: () => scan.cancelled,
       onProgress: (page) => progress(`Fetched page ${page + 1}/${maxPages}...`, 10 + (page / maxPages) * 20),
     });
 
@@ -74,15 +92,12 @@ app.get('/api/scrape', auth, async (req, res) => {
 
     progress(`Found ${finalResults.length} items. Deep scanning...`, 35);
 
-    if (deepScan === 'true' && finalResults.length > 0) {
-      const scanState = { cancelled: false };
-      activeScans.set(userId, scanState);
-
+    if (deepScan === 'true' && finalResults.length > 0 && !scan.cancelled) {
       const limit = pLimit(8);
       let completed = 0;
 
       await Promise.all(finalResults.map(item => limit(async () => {
-        if (scanState.cancelled) return;
+        if (scan.cancelled) return;
         try {
           const detail = await fetchWallapopItemPage(item.url);
           if (detail && !detail.notFound) {
@@ -101,16 +116,19 @@ app.get('/api/scrape', auth, async (req, res) => {
         completed++;
         progress(`Deep scanning... ${completed}/${finalResults.length}`, 35 + (completed / finalResults.length) * 60);
       })));
-
-      activeScans.delete(userId);
     }
 
+    finish();
+    if (scan.cancelled) {
+      fail('Scan cancelled');
+      return;
+    }
     progress('Done.', 100);
     done(finalResults);
 
   } catch (error) {
     console.error('Fatal scrape error:', error);
-    activeScans.delete(userId);
+    finish();
     fail(error.message || 'Scrape failed');
   }
 });
@@ -138,18 +156,20 @@ app.get('/api/scrape-simple', auth, async (req, res) => {
 });
 
 // -------------------------------------------------------
-// VERIFY ITEMS  (real status check for items missing from a fresh scan)
+// VERIFY ITEMS (real status check for items missing from a fresh scan)
 // -------------------------------------------------------
 // A keyword search never returns reserved items (Wallapop excludes them from search
 // results entirely), so an item that "disappeared" from a re-scan could be reserved,
 // sold, deleted, or just outside this scan's page range — not necessarily gone. This
 // checks each item's real current status directly instead of guessing from absence.
+// Only Wallapop item links are fetched; anything else comes back as 'invalid'.
 app.post('/api/verify-items', auth, async (req, res) => {
-  const { urls } = req.body;
+  const { urls } = req.body || {};
   if (!Array.isArray(urls) || urls.length === 0) return res.json({ results: [] });
 
   const limit = pLimit(8);
   const results = await Promise.all(urls.slice(0, 200).map(url => limit(async () => {
+    if (!isWallapopItemUrl(url)) return { url, status: 'invalid' };
     try {
       const detail = await fetchWallapopItemPage(url);
       if (!detail) return { url, status: 'unknown' };
@@ -169,9 +189,9 @@ app.post('/api/verify-items', auth, async (req, res) => {
 // CANCEL SCAN
 // -------------------------------------------------------
 app.post('/api/scan/cancel', auth, async (req, res) => {
-  const scanState = activeScans.get(req.userId);
-  if (scanState) {
-    scanState.cancelled = true;
+  const scan = activeScans.get(req.userId);
+  if (scan) {
+    scan.cancelled = true;
     activeScans.delete(req.userId);
     return res.json({ success: true });
   }
@@ -179,201 +199,43 @@ app.post('/api/scan/cancel', auth, async (req, res) => {
 });
 
 // -------------------------------------------------------
+// COMPUSAM — the HQ desk's buttons
+// -------------------------------------------------------
+// The desk reads its tables straight from Supabase (row-level security), but
+// anything that sets the team in motion goes through here, so the same code
+// runs whether you tap in the app or in Telegram.
+const compusam = createCompusam(supabase);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+app.post('/api/compusam/decisions/:id', auth, async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
+  try {
+    const r = await answerDecision(compusam, req.userId, req.params.id, req.body?.answer);
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) {
+    console.error('decision failed:', e.message);
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+app.post('/api/compusam/deals/:id', auth, async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
+  try {
+    const r = await dealAction(compusam, req.userId, req.params.id, req.body?.action, req.body?.price);
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) {
+    console.error('deal action failed:', e.message);
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+// -------------------------------------------------------
 // HEALTH CHECK
 // -------------------------------------------------------
-app.get('/health', (_, res) => res.json({ ok: true }));
+app.get('/health', (_, res) => res.json({ ok: true, compusam: process.env.COMPUSAM_ENABLED === 'true', telegram: !!compusam.telegram }));
 
-app.listen(PORT, () => console.log(`Wallapop Hunter API running on port ${PORT}`));
-
-// -------------------------------------------------------
-// WALLAPOP SEARCH API
-// -------------------------------------------------------
-const WALLAPOP_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1';
-const WALLAPOP_HEADERS = { 'User-Agent': WALLAPOP_UA, 'X-DeviceOS': '0' };
-
-function mapWallapopItem(obj) {
-  const priceVal = obj.price?.amount || 0;
-  const image = obj.images?.[0]?.urls?.big || obj.images?.[0]?.urls?.medium || obj.images?.[0]?.urls?.small || '';
-  const minutesAgo = obj.created_at ? Math.max(0, Math.round((Date.now() - obj.created_at) / 60000)) : 999999;
-  return {
-    id: obj.id,
-    title: obj.title || 'No Title',
-    price: priceVal ? `${priceVal} €` : 'No price',
-    image,
-    url: `https://es.wallapop.com/item/${obj.web_slug || obj.id}`,
-    views: 0,
-    likes: 0,
-    is_hot: false,
-    is_reserved: obj.reserved?.flag || false,
-    time_ago: '',
-    minutes_ago: minutesAgo,
-    description: obj.description || '',
-    sellerName: 'Unknown',
-    sellerRating: 0,
-    sellerReviews: 0,
-  };
-}
-
-// The JSON REST API (api.wallapop.com/api/v3/items/{id}) doesn't expose reservation
-// status at all. The actual item page does, embedded in its Next.js __NEXT_DATA__ blob —
-// and unlike Puppeteer navigation, a plain HTML GET here isn't CDN-blocked. This one
-// fetch replaces what used to be three separate REST calls (item + seller + seller stats).
-const NEXT_DATA_RE = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/;
-
-async function fetchWallapopItemPage(url) {
-  const resp = await fetch(url, { headers: WALLAPOP_HEADERS });
-  if (resp.status === 404) return { notFound: true };
-  if (!resp.ok) return null;
-  const html = await resp.text();
-  const match = html.match(NEXT_DATA_RE);
-  if (!match) return null;
-
-  let data;
-  try {
-    data = JSON.parse(match[1]);
-  } catch {
-    return null;
-  }
-
-  const item = data?.props?.pageProps?.item;
-  const seller = data?.props?.pageProps?.itemSeller;
-  if (!item) return null;
-
-  return {
-    views: item.views || 0,
-    likes: item.favorites || 0,
-    isReserved: !!item.flags?.reserved,
-    isSold: !!item.flags?.sold,
-    sellerName: seller?.microName || 'Unknown',
-    sellerRating: seller?.stats?.ratingAverage || 0,
-    sellerReviews: seller?.stats?.counters?.reviews || 0,
-  };
-}
-
-// Wallapop's search API is cursor-paginated: the first request needs the
-// search params, every following page just replays the signed `next_page`
-// token from the previous response's `meta.next_page`.
-async function fetchWallapopPage({ keyword, minPrice, maxPrice, sortBy, nextPageToken }) {
-  const params = new URLSearchParams({
-    source: 'side_bar_filters',
-    latitude: '40.4168',
-    longitude: '-3.7038',
-  });
-  if (nextPageToken) {
-    params.set('next_page', nextPageToken);
-  } else {
-    params.set('keywords', keyword);
-    if (sortBy === 'newest') params.set('order_by', 'newest');
-    if (minPrice) params.set('min_sale_price', minPrice);
-    if (maxPrice) params.set('max_sale_price', maxPrice);
-  }
-
-  const resp = await fetch(`https://api.wallapop.com/api/v3/search?${params}`, {
-    headers: WALLAPOP_HEADERS,
-  });
-  if (!resp.ok) return null;
-  const json = await resp.json();
-  return {
-    items: json?.data?.section?.payload?.items || [],
-    nextPage: json?.meta?.next_page || null,
-  };
-}
-
-async function scrapeWallapop({ keyword, minPrice, maxPrice, sortBy, maxPages, onProgress }) {
-  const rawResults = [];
-  let nextPageToken = null;
-
-  for (let page = 0; page < maxPages; page++) {
-    let result;
-    try {
-      result = await fetchWallapopPage({ keyword, minPrice, maxPrice, sortBy, nextPageToken });
-    } catch (e) {
-      console.error(`Wallapop API page ${page} failed:`, e.message);
-      break;
-    }
-    if (!result) break;
-
-    const items = result.items.map(mapWallapopItem);
-    rawResults.push(...items);
-    onProgress?.(page, items.length);
-
-    if (!result.nextPage || items.length === 0) break;
-    nextPageToken = result.nextPage;
-  }
-
-  // Accessories/parts (cases, chargers, screen protectors, spare parts...) skew price
-  // stats badly when someone's searching for the device itself. Skip the filter if the
-  // search is clearly FOR an accessory in the first place (e.g. "funda iphone 13").
-  if (!isAccessorySearch(keyword)) {
-    return rawResults.filter(item => !isAccessoryListing(item.title));
-  }
-  return rawResults;
-}
-
-// -------------------------------------------------------
-// ACCESSORY / SPARE-PART FILTER
-// -------------------------------------------------------
-// Spanish (and a few English) marketplace terms that reliably mean "this listing is an
-// accessory or spare part", not the device itself. Kept to unambiguous terms — things
-// like a bare "pantalla" (screen) are deliberately excluded since a phone listed with a
-// cracked screen legitimately has that word in its title too.
-//
-// Split in two tiers:
-// - ANYWHERE: phrases that only ever describe an accessory/part, safe to match anywhere
-//   in the title (e.g. "tarjeta sim", "compatible con").
-// - LEADING: generic nouns (funda, cargador, cable...) that genuine device listings also
-//   use in passing ("...incluye cargador original"). Only counted as an accessory signal
-//   when they appear near the START of the title, since accessory listings are titled
-//   "Cargador MacBook Pro..." while devices lead with the device name.
-//
-// Deliberately NOT excluded: "para piezas" / "de piezas" / bare "repuesto" — these mean
-// the DEVICE ITSELF is being sold broken, for parts/repair, which is still the device
-// (and something people specifically shop for), not an accessory. Only compound phrases
-// naming a specific replacement component ("pantalla de repuesto", "pieza de repuesto")
-// are treated as accessories.
-const ACCESSORY_KEYWORDS_ANYWHERE = [
-  'cristal templado', 'vidrio templado', 'mica',
-  'bateria externa', 'batería externa', 'power bank', 'powerbank',
-  'funda de transporte', 'raton inalambrico', 'ratón inalámbrico',
-  'teclado inalambrico', 'teclado inalámbrico', 'teclado bluetooth', 'funda teclado',
-  'alfombrilla', 'mousepad',
-  'tarjeta sim', 'tarjeta micro sd', 'microsd', 'memoria sd', 'lector de tarjetas',
-  'pieza de repuesto', 'piezas de repuesto',
-  'flex de carga', 'conector de carga', 'trackpad de repuesto', 'bisagra', 'bisagras',
-  'pantalla de repuesto', 'pantalla para', 'display para', 'bateria para', 'batería para',
-  'para iphone', 'para macbook', 'para móvil', 'para movil', 'para telefono', 'para teléfono',
-  'para portatil', 'para portátil', 'para ipad', 'para samsung', 'para tablet',
-  'compatible con', 'compatible iphone', 'compatible macbook',
-];
-const ACCESSORY_KEYWORDS_LEADING = [
-  'funda', 'fundas', 'carcasa', 'carcasas', 'protector', 'protectores', 'templado',
-  'cargador', 'cargadores', 'cable', 'cables', 'adaptador', 'adaptadores',
-  'auriculares', 'audifonos', 'audífonos', 'cascos',
-  'soporte', 'soportes', 'correa', 'correas', 'mochila', 'maletin', 'maletín',
-];
-// How far into the title a "leading" keyword may start and still count.
-const LEADING_WINDOW = 20;
-
-const WORD_CHARS = 'a-z0-9áéíóúüñ';
-function buildPattern(kw) {
-  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
-  return new RegExp(`(?:^|[^${WORD_CHARS}])(${escaped})(?:$|[^${WORD_CHARS}])`, 'i');
-}
-// Word-boundary matchers, not plain .includes() — a naive substring check flags
-// "impeCABLE" as containing "cable". Treats letters/digits/Spanish accents as word chars.
-const ANYWHERE_PATTERNS = ACCESSORY_KEYWORDS_ANYWHERE.map(buildPattern);
-const LEADING_PATTERNS = ACCESSORY_KEYWORDS_LEADING.map(buildPattern);
-
-function isAccessoryListing(title) {
-  const t = (title || '').toLowerCase();
-  if (ANYWHERE_PATTERNS.some(re => re.test(t))) return true;
-  return LEADING_PATTERNS.some(re => {
-    const m = re.exec(t);
-    return m && m.index < LEADING_WINDOW;
-  });
-}
-
-function isAccessorySearch(keyword) {
-  const kw = (keyword || '').toLowerCase();
-  return ANYWHERE_PATTERNS.some(re => re.test(kw)) || LEADING_PATTERNS.some(re => re.test(kw));
-}
+app.listen(PORT, () => {
+  console.log(`Wallapop Hunter API running on port ${PORT}`);
+  if (process.env.COMPUSAM_ENABLED === 'true') startCompusam(compusam);
+  else console.log('[compusam] off (set COMPUSAM_ENABLED=true to start the team)');
+});

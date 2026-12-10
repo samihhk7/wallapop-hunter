@@ -248,13 +248,15 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
   };
 
   // ─── Supabase data layer ───────────────────────────────────
-  const saveDataToFile = async () => {
+  // Upserts the given list (by id). Deleting is explicit — see deleteInvestment and
+  // clearAllData — because an upsert can never remove a row from the database.
+  const saveDataToFile = async (list = investments) => {
     try {
-      await db.saveVaultItems(investments);
+      await db.saveVaultItems(list);
       return true;
     } catch (e) {
       console.error('saveVaultItems', e);
-      setError('Failed to save to cloud');
+      setError(`Could not save to the cloud: ${e.message}`);
       return false;
     }
   };
@@ -294,16 +296,10 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
       const loaded = await loadDataFromFile();
 
       if (!loaded) {
-        // If no data found, use sample data
-        console.log('Using sample data');
+        // Nothing in the Vault yet (or the load failed — db shows that error)
         setInvestments(initialSampleData);
         setQuarters(sampleQuarters);
         setSelectedQuarter(sampleQuarters[sampleQuarters.length - 1]);
-
-        // Save sample data to file/localStorage for next time
-        setTimeout(() => {
-          saveDataToFile();
-        }, 100);
       }
 
       setIsLoading(false);
@@ -331,18 +327,18 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
     }
   }, [investments]);
 
-  // Clear all data and reset to sample data
-  const clearAllData = () => {
-    if (window.confirm('Are you sure you want to reset all data? This will revert to the sample data.')) {
-      setInvestments(initialSampleData);
-      setQuarters(sampleQuarters);
-      setSelectedQuarter(sampleQuarters[sampleQuarters.length - 1]);
-
-      // Save sample data
-      setTimeout(() => {
-        saveDataToFile();
-      }, 100);
+  // Delete every Vault item. This used to only clear the screen: the rows stayed in
+  // Supabase and came back on the next load.
+  const clearAllData = async () => {
+    if (!window.confirm(`Delete all ${investments.length} items from your Vault? This cannot be undone.`)) return;
+    const ok = await db.deleteAllVaultItems();
+    if (!ok) {
+      setError('Could not delete your Vault items. Nothing was removed.');
+      return;
     }
+    setInvestments(initialSampleData);
+    setQuarters(sampleQuarters);
+    setSelectedQuarter(sampleQuarters[sampleQuarters.length - 1]);
   };
 
   // Set today's date in the form using CET timezone with European format
@@ -597,6 +593,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
           }
 
           const item = {
+            id: db.newVaultId(),
             quarter: itemQuarter,
             description: getColumnValue('ITEM'),
             date: dateValue,
@@ -611,16 +608,31 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
         }
       }
 
+      // Importing replaces the Vault. Before, it only replaced the screen: the old
+      // rows stayed in Supabase and the imported ones (saved without ids) were
+      // inserted again on every autosave.
+      const previousIds = investments.map(i => i.id).filter(Boolean);
+      if (previousIds.length > 0 && !window.confirm(
+        `Importing replaces your ${previousIds.length} current Vault items with the ${jsonData.length} in this file. Continue?`
+      )) {
+        setIsLoading(false);
+        return;
+      }
+
       const sortedQuarters = [...quarterSet].sort();
       setInvestments(jsonData);
       setQuarters(sortedQuarters);
       setSelectedQuarter(sortedQuarters[0] || '');
-      setIsLoading(false);
 
-      // Auto-save the imported data
-      setTimeout(() => {
-        saveDataToFile();
-      }, 100);
+      // Save the new rows first; only once that worked, remove the old ones —
+      // so a failed import never leaves you with an empty Vault.
+      saveDataToFile(jsonData).then(async (saved) => {
+        if (saved && previousIds.length > 0) {
+          const removed = await db.deleteVaultItems(previousIds);
+          if (!removed) setError('Imported, but some old items could not be removed. Reload to check.');
+        }
+        setIsLoading(false);
+      });
     } catch (error) {
       console.error('Error reading Excel file:', error);
       setError('Failed to load investment data. Please check the file format.');
@@ -847,6 +859,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
 
     for (let i = 0; i < units; i++) {
       const newInvestment = {
+        id: db.newVaultId(),
         quarter: autoQuarter,
         description: units > 1 ? `${newItem.description} (Unit ${i + 1}/${units})` : newItem.description,
         date: dateStr,
@@ -910,6 +923,9 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
   // Update an existing investment item
   const updateInvestment = (originalItem, updatedItem) => {
     const updatedInvestments = investments.map(item => {
+      if (originalItem.id) {
+        return item.id === originalItem.id ? { ...updatedItem, id: originalItem.id } : item;
+      }
       if (item.quarter === originalItem.quarter &&
         item.description === originalItem.description &&
         item.date === originalItem.date &&
@@ -923,40 +939,43 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
     setInvestments(updatedInvestments);
   };
 
+  // Finds an item's position in the full list — by id when it has one, else by the
+  // old description/date/quarter match (which can hit the wrong row on duplicates).
+  const findInvestmentIndex = (target) => {
+    if (!target) return -1;
+    if (target.id) return investments.findIndex(item => item.id === target.id);
+    return investments.findIndex(item =>
+      item.description === target.description &&
+      item.date === target.date &&
+      item.quarter === target.quarter
+    );
+  };
+
   // Mark an item as sold
   const markAsSold = (index) => {
-    const updatedInvestments = [...investments];
     const itemToUpdate = investments.filter(item => item.quarter === selectedQuarter)[index];
-
-    const actualIndex = investments.findIndex(item =>
-      item.description === itemToUpdate.description &&
-      item.date === itemToUpdate.date &&
-      item.quarter === itemToUpdate.quarter
-    );
-
+    const actualIndex = findInvestmentIndex(itemToUpdate);
     if (actualIndex !== -1) {
-      updatedInvestments[actualIndex].status = 'SOLD';
-      setInvestments(updatedInvestments);
+      setInvestments(investments.map((item, i) => i === actualIndex ? { ...item, status: 'SOLD' } : item));
     }
   };
 
-  // Delete an item
-  const deleteInvestment = (index) => {
-    if (window.confirm('Are you sure you want to delete this investment?')) {
-      const itemToDelete = investments.filter(item => item.quarter === selectedQuarter)[index];
+  // Delete an item — from Supabase first, then from the screen. It used to only
+  // leave the screen, and came back on the next reload.
+  const deleteInvestment = async (index) => {
+    if (!window.confirm('Are you sure you want to delete this investment?')) return;
+    const itemToDelete = investments.filter(item => item.quarter === selectedQuarter)[index];
+    const actualIndex = findInvestmentIndex(itemToDelete);
+    if (actualIndex === -1) return;
 
-      const actualIndex = investments.findIndex(item =>
-        item.description === itemToDelete.description &&
-        item.date === itemToDelete.date &&
-        item.quarter === itemToDelete.quarter
-      );
-
-      if (actualIndex !== -1) {
-        const updatedInvestments = [...investments];
-        updatedInvestments.splice(actualIndex, 1);
-        setInvestments(updatedInvestments);
+    if (itemToDelete.id) {
+      const ok = await db.deleteVaultItem(itemToDelete.id);
+      if (!ok) {
+        setError('Could not delete that item. It is still in your Vault.');
+        return;
       }
     }
+    setInvestments(prev => prev.filter(item => item !== itemToDelete));
   };
 
   // Toggle dashboard view
@@ -1050,7 +1069,7 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
               className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-red-600 hover:bg-red-700 transition-colors duration-200"
             >
               <Trash2 className="h-4 w-4 mr-2" />
-              Reset Data
+              Delete all data
             </button>
           </div>
         </div>
@@ -1090,6 +1109,15 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
         </div>
       </div>
 
+      {/* Save/delete problems: a banner you can dismiss, not a screen that hides your data */}
+      {error && (
+        <div role="alert" className="mb-4 flex items-center gap-3 rounded-lg border border-red-700 bg-red-900/30 p-3 text-sm text-red-300">
+          <AlertCircle className="h-5 w-5 flex-none" />
+          <span className="flex-1">{error}</span>
+          <button type="button" onClick={() => setError(null)} className="rounded px-2 py-1 text-red-200 hover:bg-red-900/50">Dismiss</button>
+        </div>
+      )}
+
       {/* Dashboard Tab */}
       {activeTab === 'dashboard' && (
         <div className="space-y-4">
@@ -1097,11 +1125,6 @@ export default function InvestmentTracker({ darkMode = false, onBack = null, pen
             <div className={`flex items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>
               <RefreshCw className={`animate-spin h-8 w-8 mr-2 ${darkMode ? 'text-inkfaint' : 'text-inkfaint'}`} />
               <span className={darkMode ? 'text-ink2' : 'text-ink2'}>Loading investment data...</span>
-            </div>
-          ) : error ? (
-            <div className={`flex items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel text-red-400' : 'bg-white text-red-500'}`}>
-              <AlertCircle className="h-8 w-8 mr-2" />
-              <span>{error}</span>
             </div>
           ) : investments.length === 0 ? (
             <div className={`flex flex-col items-center justify-center h-64 p-6 rounded-lg shadow transition-colors duration-200 ${darkMode ? 'bg-panel' : 'bg-white'}`}>

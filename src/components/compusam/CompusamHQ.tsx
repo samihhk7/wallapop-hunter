@@ -1,0 +1,543 @@
+// CompuSam HQ — the Empire, reimagined as a company. Your desk (decisions waiting
+// for a yes/no), the deals in flight, the team, and the house rules.
+// Phase 1 messaging: approving a message copies it and opens the Wallapop listing,
+// so you press send from your own profile.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft, Check, Copy, ExternalLink, Pause, Play, RefreshCw, SkipForward, Trash2, Plus, Archive, Send,
+} from 'lucide-react';
+import {
+  loadHQ, answerDecision, dealAction, updateCompany, addSearch, updateSearch, deleteSearch,
+  AGENT_NAMES, type HQData, type Decision, type Deal, type AgentStatus, type Company, type Search,
+} from '../../lib/compusam';
+
+const AGENTS: Record<string, { role: string; color: string; job: string; stats: [string, string][] }> = {
+  scout:     { role: 'Searcher', color: '#8b7cf6', job: 'Runs your saved searches newest-first, around the clock, so good deals are seen minutes after they go up.', stats: [['new_today', 'new today'], ['searches', 'searches']] },
+  appraiser: { role: 'Scanner', color: '#5eb3f6', job: 'Values each listing against the same model, storage and condition — reserved ones count as real demand — and keeps the ones that clear your floor.', stats: [['appraised_today', 'valued today'], ['worth_it_today', 'worth it']] },
+  fixer:     { role: 'Repair hunter', color: '#f5b14c', job: 'Broken listings with an easy fix and a known part price. No board work, no locked devices.', stats: [['broken_today', 'broken seen'], ['easy_repairs_today', 'easy repairs']] },
+  closer:    { role: 'Negotiator', color: '#4ade80', job: 'Writes offers and replies in Spanish, never above the walk-away price. You send them.', stats: [['waiting', 'on your desk'], ['negotiating', 'negotiating']] },
+  dispatch:  { role: 'Logistics', color: '#2dd4bf', job: 'Groups pickups near each other in Madrid into one run, or tells you to buy with shipping instead.', stats: [['waiting', 'to group'], ['to_ship', 'to ship']] },
+  lister:    { role: 'Seller', color: '#f472b6', job: 'Files what you buy in the Vault, writes the resale listing, and suggests a price drop when stock sits.', stats: [['listed', 'listed'], ['preparing', 'preparing']] },
+  ledger:    { role: 'CFO', color: '#cbd5e1', job: 'Profit against the goal, money tied up in stock, best earners. Morning summary at 07:30.', stats: [['profit', '€ this month'], ['pace', '€ pace']] },
+};
+
+const KIND_LABEL: Record<Decision['kind'], string> = {
+  buy: 'Buy', repair: 'Repair', reply: 'Reply', pickup_run: 'Pickup run', ship: 'Ship', list: 'List', reprice: 'Reprice',
+};
+const KIND_COLOR: Record<Decision['kind'], string> = {
+  buy: '#8b7cf6', repair: '#f5b14c', reply: '#4ade80', pickup_run: '#2dd4bf', ship: '#2dd4bf', list: '#f472b6', reprice: '#f472b6',
+};
+
+const euro = (n: number | null | undefined) => (n == null || Number.isNaN(Number(n)) ? '—' : `€${Math.round(Number(n)).toLocaleString('es-ES')}`);
+const ago = (iso: string | null) => {
+  if (!iso) return 'never';
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
+};
+const time = (iso: string) => new Date(iso).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+
+type Tab = 'desk' | 'deals' | 'team' | 'settings';
+
+interface Props { onBack: () => void; onOpenVault: () => void }
+
+export default function CompusamHQ({ onBack, onOpenVault }: Props) {
+  const [data, setData] = useState<HQData | null>(null);
+  const [tab, setTab] = useState<Tab>('desk');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => setData(await loadHQ()), []);
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, 20_000);
+    return () => clearInterval(t);
+  }, [refresh]);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const agentsByName = useMemo(() => Object.fromEntries((data?.agents ?? []).map(a => [a.agent, a])), [data?.agents]);
+  const ledger = agentsByName.ledger?.stats ?? {};
+  const company = data?.company ?? null;
+  const goal = Number(company?.monthly_goal ?? 1500);
+  const profit = Number(ledger.profit ?? 0);
+  const paused = new Set(company?.paused_agents ?? []);
+  const onShift = AGENT_NAMES.filter(a => !paused.has(a)).length;
+  const alive = AGENT_NAMES.some(a => agentsByName[a]?.last_run_at && Date.now() - new Date(agentsByName[a].last_run_at!).getTime() < 10 * 60000);
+
+  const copy = async (text?: string) => {
+    if (!text) return;
+    try { await navigator.clipboard.writeText(text); setToast('Copied — paste it in the Wallapop chat'); } catch { setToast('Could not copy — select the text instead'); }
+  };
+
+  const answer = async (d: Decision, a: 'approve' | 'skip') => {
+    setBusy(d.id);
+    // Phase 1: you send messages from your own profile
+    if (a === 'approve' && d.payload.message && ['buy', 'repair', 'reply', 'ship'].includes(d.kind)) {
+      await copy(d.payload.message);
+      if (d.payload.listing?.url) window.open(d.payload.listing.url, '_blank', 'noopener');
+    }
+    const r = await answerDecision(d.id, a);
+    setBusy(null);
+    if (r.ok) setData(prev => prev ? { ...prev, decisions: prev.decisions.filter(x => x.id !== d.id) } : prev);
+    refresh();
+  };
+
+  const act = async (deal: Deal, action: string, question?: string) => {
+    let price: number | undefined;
+    if (question) {
+      const raw = window.prompt(question);
+      if (raw == null) return;
+      price = Math.round(Number(raw.replace(',', '.').replace(/[^0-9.]/g, '')));
+      if (!(price > 0)) { setToast('That doesn’t look like a price'); return; }
+    }
+    setBusy(deal.id);
+    const r = await dealAction(deal.id, action, price);
+    setBusy(null);
+    if (r.ok) setToast(action === 'counter' ? 'Closer is drafting a reply — it’ll appear on your desk' : action === 'sold' ? `Sold${r.profit != null ? ` — +€${r.profit}` : ''}` : 'Saved');
+    refresh();
+  };
+
+  const togglePause = async (agent: string) => {
+    if (!company) return;
+    const next = new Set(company.paused_agents ?? []);
+    if (next.has(agent)) next.delete(agent); else next.add(agent);
+    if (await updateCompany({ paused_agents: [...next] })) refresh();
+  };
+
+  return (
+    <div className="min-h-full bg-void text-ink font-sans">
+      {/* Header */}
+      <header className="border-b border-line bg-panel">
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <button type="button" onClick={onBack} className="flex items-center gap-2 text-ink2 hover:text-ink min-h-[44px]">
+            <ArrowLeft size={16} /> Hunt
+          </button>
+          <div className="flex items-center gap-2.5">
+            <div aria-hidden="true" className="w-8 h-8 rounded-lg bg-accent text-void font-display font-bold text-sm flex items-center justify-center">CS</div>
+            <div className="font-display font-bold text-lg">CompuSam <span className="text-inksoft font-medium">HQ</span></div>
+          </div>
+          <nav aria-label="HQ sections" className="flex flex-wrap gap-1">
+            {(['desk', 'deals', 'team', 'settings'] as Tab[]).map(t => (
+              <button key={t} type="button" onClick={() => setTab(t)}
+                className={`px-3 py-2 rounded-lg text-sm min-h-[40px] ${tab === t ? 'bg-line text-ink font-semibold' : 'text-ink2 hover:bg-line/50'}`}>
+                {t === 'desk' ? `Your desk${data?.decisions.length ? ` (${data.decisions.length})` : ''}` : t[0].toUpperCase() + t.slice(1)}
+              </button>
+            ))}
+            <button type="button" onClick={onOpenVault} className="px-3 py-2 rounded-lg text-sm min-h-[40px] text-ink2 hover:bg-line/50 flex items-center gap-1.5">
+              <Archive size={14} /> Vault
+            </button>
+          </nav>
+          <div className="ml-auto flex flex-wrap items-center gap-3 text-sm text-inksoft">
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden="true" className={`w-2 h-2 rounded-full ${alive ? 'bg-green-400' : 'bg-amber-400'}`} />
+              {alive ? `${onShift} of 7 on shift · 24/7` : 'Team not reporting'}
+            </span>
+            <span>{company?.telegram_chat_id ? 'Telegram linked' : 'Telegram not linked'}</span>
+            <button type="button" onClick={refresh} aria-label="Refresh" className="p-2 rounded-lg hover:bg-line/50"><RefreshCw size={14} /></button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-8 py-6 flex flex-col gap-6">
+        {!data ? (
+          <div className="text-inksoft">Loading HQ…</div>
+        ) : !company ? (
+          <div className="rounded-xl border border-amber-700 bg-amber-900/20 p-4 text-amber-200">
+            CompuSam isn’t set up in the database yet. Run <code>supabase/migrations/2026-12-compusam-agents.sql</code> in Supabase.
+          </div>
+        ) : (
+          <>
+            <GoalBar goal={goal} profit={profit} ledger={ledger} alive={alive} />
+            {tab === 'desk' && <Desk data={data} busy={busy} onAnswer={answer} onCopy={copy} />}
+            {tab === 'deals' && <Deals deals={data.deals} busy={busy} onAct={act} />}
+            {tab === 'team' && <Team agents={agentsByName} paused={paused} onToggle={togglePause} />}
+            {tab === 'settings' && <Settings company={company} searches={data.searches} onSaved={refresh} />}
+          </>
+        )}
+      </main>
+
+      {toast && (
+        <div role="status" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] rounded-xl bg-panel border border-line2 px-4 py-3 text-sm shadow-2xl">{toast}</div>
+      )}
+    </div>
+  );
+}
+
+// ─── Goal bar ───────────────────────────────────────────────
+function GoalBar({ goal, profit, ledger, alive }: { goal: number; profit: number; ledger: AgentStatus['stats']; alive: boolean }) {
+  const num = (k: string): number | null => (typeof ledger[k] === 'number' ? (ledger[k] as number) : null);
+  const pct = Math.min(100, (profit / goal) * 100);
+  const pace = num('pace');
+  const flips = num('flips_needed');
+  return (
+    <section className="flex flex-wrap gap-4">
+      <div className="flex-[999_1_520px] min-w-0 rounded-2xl bg-panel border border-line p-5">
+        <div className="flex flex-wrap justify-between gap-2 text-xs font-semibold uppercase tracking-wider text-inksoft">
+          <span>Monthly goal{num('day') ? ` · day ${num('day')} of ${num('days_in_month')}` : ''}</span>
+          <span className="normal-case tracking-normal font-normal">{pace != null ? <>On pace for <b className="text-ink">{euro(pace)}</b></> : alive ? 'Ledger is counting…' : 'Waiting for the team to start'}</span>
+        </div>
+        <div className="mt-2 font-display font-bold text-4xl">{euro(profit)} <span className="text-inksoft font-medium text-2xl">of {euro(goal)} profit</span></div>
+        <div role="img" aria-label={`${Math.round(pct)} percent of the monthly goal`} className="mt-4 h-3 rounded-full bg-line overflow-hidden">
+          <div className="h-full bg-green-400" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="mt-2 text-sm text-inksoft">
+          {flips != null && profit < goal
+            ? <>{flips} more flip{flips === 1 ? '' : 's'} at about {euro(num('avg_net'))} net, {num('days_left')} days left.</>
+            : profit >= goal ? 'Goal reached this month.' : ' '}
+        </div>
+      </div>
+      <div className="flex-[1_1_280px] min-w-0 rounded-2xl bg-panel border border-line p-5 flex flex-col gap-2 text-sm">
+        <div className="text-xs font-semibold uppercase tracking-wider text-inksoft">Money at work</div>
+        <div className="font-display font-bold text-2xl">{euro(num('stock_value') ?? 0)} <span className="text-inksoft text-sm font-medium">in {num('stock_count') ?? 0} items</span></div>
+        <div className="flex justify-between text-ink2"><span>Pipeline ({num('pipeline_deals') ?? 0} deals)</span><span className="text-green-400">+{euro(num('pipeline') ?? 0)}</span></div>
+        <div className="flex justify-between text-ink2"><span>Sales this month</span><span>{num('sales') ?? 0}</span></div>
+      </div>
+    </section>
+  );
+}
+
+// ─── Desk ───────────────────────────────────────────────────
+function Desk({ data, busy, onAnswer, onCopy }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: 'approve' | 'skip') => void; onCopy: (t?: string) => void }) {
+  return (
+    <section className="flex flex-wrap gap-5 items-start">
+      <div className="flex-[999_1_560px] min-w-0 flex flex-col gap-3">
+        <div className="flex flex-wrap justify-between items-baseline gap-2">
+          <h2 className="font-display text-xl font-bold">Your desk</h2>
+          <span className="text-sm text-inksoft">{data.decisions.length} waiting · +{euro(data.decisions.reduce((a, d) => a + (Number(d.expected_net) || 0), 0))} if you approve all</span>
+        </div>
+        <p className="text-sm text-inksoft -mt-1">Nothing is bought, sent or listed until you tap. Approving a message copies it and opens the listing — you press send in Wallapop.</p>
+        {data.decisions.length === 0 && (
+          <div className="rounded-xl border border-dashed border-line2 p-6 text-center text-inksoft">Nothing waiting. The team will put deals here as they find them.</div>
+        )}
+        {data.decisions.map(d => <DecisionCard key={d.id} d={d} busy={busy === d.id} onAnswer={onAnswer} onCopy={onCopy} />)}
+      </div>
+      <aside aria-label="Night shift log" className="flex-[1_1_300px] min-w-0 rounded-2xl bg-panel border border-line p-5">
+        <h2 className="font-display text-lg font-bold">Night shift</h2>
+        <p className="text-sm text-inksoft mb-4">What the team has been doing.</p>
+        {data.events.length === 0 && <p className="text-sm text-inksoft">No activity yet.</p>}
+        <ol className="flex flex-col gap-3">
+          {data.events.map(e => (
+            <li key={e.id} className="flex gap-3 text-sm">
+              <span className="w-11 flex-none text-inksoft font-display text-xs pt-0.5">{time(e.created_at)}</span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 font-semibold text-xs"><span aria-hidden="true" className="w-2 h-2 rounded-full" style={{ background: AGENTS[e.agent]?.color ?? '#888' }} />{e.agent[0].toUpperCase() + e.agent.slice(1)}</div>
+                <div className="text-ink2 break-words">{e.message}</div>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </aside>
+    </section>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex-1 min-w-[96px] rounded-lg bg-void px-3 py-2">
+      <div className="text-[11px] text-inksoft">{label}</div>
+      <div className="font-semibold">{value}</div>
+    </div>
+  );
+}
+
+function MessageBox({ label, text, onCopy }: { label: string; text?: string; onCopy: (t?: string) => void }) {
+  if (!text) return null;
+  return (
+    <div className="rounded-lg border border-dashed border-line2 bg-void p-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-inksoft">{label}</span>
+        <button type="button" onClick={() => onCopy(text)} className="flex items-center gap-1 text-xs text-accent-light hover:text-ink px-2 py-1"><Copy size={12} /> Copy</button>
+      </div>
+      <p className="text-sm mt-1 whitespace-pre-line">{text}</p>
+    </div>
+  );
+}
+
+function DecisionCard({ d, busy, onAnswer, onCopy }: { d: Decision; busy: boolean; onAnswer: (d: Decision, a: 'approve' | 'skip') => void; onCopy: (t?: string) => void }) {
+  const p = d.payload ?? {};
+  const n = p.numbers ?? {};
+  const approveLabel = {
+    buy: `Approve offer · ${euro(n.offer)}`, repair: `Approve offer · ${euro(n.offer)}`, reply: 'Send reply', pickup_run: 'Book the run',
+    ship: 'Buy with shipping', list: 'I’ve listed it', reprice: `Drop to ${euro(p.to)}`,
+  }[d.kind];
+  const net = d.expected_net != null ? (d.kind === 'pickup_run' ? `saves ~${euro(d.expected_net)}` : `+${euro(d.expected_net)} net`) : null;
+  return (
+    <article className={`rounded-2xl bg-panel border border-line p-4 sm:p-5 flex flex-col gap-3 ${busy ? 'opacity-60' : ''}`}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md text-void" style={{ background: KIND_COLOR[d.kind] }}>{KIND_LABEL[d.kind]}</span>
+        <span className="text-sm text-ink2">from <b className="text-ink">{d.agent[0].toUpperCase() + d.agent.slice(1)}</b></span>
+        {p.listing?.city && <span className="text-sm text-inksoft">{p.listing.city}{p.km != null ? ` · ${p.km} km` : ''}</span>}
+        <span className="text-sm text-inksoft">{ago(d.created_at)}</span>
+        {net && <span className="ml-auto font-display font-bold text-lg text-green-400">{net}</span>}
+      </div>
+      <div className="flex gap-3">
+        {p.listing?.image && <img src={p.listing.image} alt="" className="w-16 h-16 rounded-lg object-cover flex-none bg-void" />}
+        <div className="min-w-0">
+          <div className="font-display font-semibold">{d.title}</div>
+          {d.summary && <div className="text-sm text-inksoft mt-0.5">{d.summary}</div>}
+        </div>
+      </div>
+      {(d.kind === 'buy' || d.kind === 'repair') && (
+        <div className="flex flex-wrap gap-2">
+          <Stat label="Asking" value={euro(n.asking)} />
+          <Stat label="Your offer" value={euro(n.offer)} />
+          <Stat label="Most you pay" value={euro(n.walk_away)} />
+          <Stat label="Resells at" value={euro(n.resale)} />
+        </div>
+      )}
+      {p.repair && <div className="text-sm text-amber-300">Fix: {p.repair.defect} · part ~{euro(p.repair.part_cost)} · ~{p.repair.minutes} min · difficulty {p.repair.difficulty}/5</div>}
+      {d.kind === 'pickup_run' && (
+        <ol className="flex flex-col gap-2">
+          {(p.stops ?? []).map((s, i) => (
+            <li key={s.deal_id} className="rounded-lg bg-void p-3 text-sm">
+              <div className="flex flex-wrap justify-between gap-2"><b>{i + 1}. {s.eta_label} — {s.city || '?'}</b><span className="text-inksoft">{s.km} km</span></div>
+              <div className="text-ink2">{s.title}</div>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <button type="button" onClick={() => onCopy(s.message)} className="flex items-center gap-1 text-xs text-accent-light px-2 py-1 rounded border border-line2"><Copy size={12} /> Copy message</button>
+                {s.url && <a href={s.url} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs text-accent-light px-2 py-1 rounded border border-line2"><ExternalLink size={12} /> Open chat</a>}
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+      {d.kind === 'list' && (
+        <>
+          <div className="flex flex-wrap gap-2"><Stat label="List at" value={euro(p.price)} /><Stat label="Accept down to" value={euro(p.floor_price)} /></div>
+          <MessageBox label="Title" text={p.title} onCopy={onCopy} />
+          <MessageBox label="Description" text={p.description} onCopy={onCopy} />
+          {p.photos && <div className="text-sm text-inksoft">Photos: {p.photos.join(' · ')}</div>}
+        </>
+      )}
+      {d.kind !== 'list' && d.kind !== 'pickup_run' && <MessageBox label={d.kind === 'reply' ? 'Draft reply' : 'Draft message'} text={p.message} onCopy={onCopy} />}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => onAnswer(d, 'approve')} className="min-h-[44px] px-4 rounded-xl bg-accent hover:bg-accent-light text-void font-bold flex items-center gap-2 disabled:opacity-50">
+          <Check size={16} /> {approveLabel}
+        </button>
+        <button type="button" disabled={busy} onClick={() => onAnswer(d, 'skip')} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
+          <SkipForward size={16} /> {d.kind === 'ship' ? 'Pick up instead' : 'Skip'}
+        </button>
+        {p.listing?.url && <a href={p.listing.url} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-3 rounded-xl text-inksoft hover:text-ink flex items-center gap-1.5 text-sm"><ExternalLink size={14} /> Listing</a>}
+      </div>
+    </article>
+  );
+}
+
+// ─── Deals ──────────────────────────────────────────────────
+const STAGES: { title: string; statuses: string[] }[] = [
+  { title: 'Offered', statuses: ['offered', 'negotiating'] },
+  { title: 'Agreed', statuses: ['accepted'] },
+  { title: 'In hand', statuses: ['repairing', 'ready'] },
+  { title: 'Listed', statuses: ['listed'] },
+  { title: 'Closed (30 days)', statuses: ['sold', 'lost'] },
+];
+
+function Deals({ deals, busy, onAct }: { deals: Deal[]; busy: string | null; onAct: (d: Deal, action: string, question?: string) => void }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <div>
+        <h2 className="font-display text-xl font-bold">Deals</h2>
+        <p className="text-sm text-inksoft">The steps only you can report: the seller’s answer, buying, repairing, selling.</p>
+      </div>
+      <div className="flex gap-4 overflow-x-auto pb-2">
+        {STAGES.map(stage => {
+          const list = deals.filter(d => stage.statuses.includes(d.status));
+          return (
+            <div key={stage.title} className="w-72 flex-none flex flex-col gap-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-inksoft">{stage.title} · {list.length}</div>
+              {list.length === 0 && <div className="rounded-xl border border-dashed border-line2 p-4 text-sm text-inksoft">None</div>}
+              {list.map(d => <DealCard key={d.id} d={d} busy={busy === d.id} onAct={onAct} />)}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function DealCard({ d, busy, onAct }: { d: Deal; busy: boolean; onAct: (d: Deal, action: string, question?: string) => void }) {
+  const btn = 'min-h-[40px] px-3 rounded-lg text-sm border border-line2 hover:bg-line/50 disabled:opacity-50';
+  const logistics = { pickup: 'Pickup booked', ship: 'Buying with shipping', run_proposed: 'Run on your desk', ship_proposed: 'Shipping on your desk', manual: 'You arrange it' }[d.logistics ?? ''] ?? 'Dispatch is planning';
+  return (
+    <article className={`rounded-xl bg-panel border border-line p-3 flex flex-col gap-2 text-sm ${busy ? 'opacity-60' : ''}`}>
+      <div className="font-semibold leading-snug">{d.listing?.title ?? 'Listing'}</div>
+      <div className="text-inksoft">
+        {d.kind === 'repair' ? 'Repair · ' : ''}{d.status === 'sold' ? `Sold ${euro(d.sold_price)}` : d.status === 'lost' ? `Lost — ${d.lost_reason ?? ''}` : `${d.agreed_price ? `Agreed ${euro(d.agreed_price)}` : `Offer ${euro(d.offer_price)}`} · max ${euro(d.walk_away_price)}`}
+        {d.status === 'listed' && ` · listed at ${euro(d.listed_price)}`}
+      </div>
+      {d.expected_net != null && !['sold', 'lost'].includes(d.status) && <div className="text-green-400">+{euro(d.expected_net)} expected</div>}
+      {d.status === 'accepted' && <div className="text-ink2">{logistics}</div>}
+      <div className="flex flex-wrap gap-2">
+        {['offered', 'negotiating'].includes(d.status) && <>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'accepted')}>Said yes</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'counter', 'What price did the seller ask for? (€)')}>Countered…</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'lost')}>No / gone</button>
+        </>}
+        {d.status === 'accepted' && <>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'bought', `How much did you pay? (€)`)}>Bought it…</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'lost')}>Fell through</button>
+        </>}
+        {d.status === 'repairing' && <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'repaired')}>Repaired</button>}
+        {d.status === 'listed' && <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'sold', 'What did it sell for? (€)')}>Sold…</button>}
+        {d.listing?.url && <a href={d.listing.url} target="_blank" rel="noopener noreferrer" className="min-h-[40px] px-2 flex items-center text-inksoft hover:text-ink" aria-label="Open listing"><ExternalLink size={14} /></a>}
+      </div>
+    </article>
+  );
+}
+
+// ─── Team ───────────────────────────────────────────────────
+function Team({ agents, paused, onToggle }: { agents: Record<string, AgentStatus>; paused: Set<string>; onToggle: (a: string) => void }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <div>
+        <h2 className="font-display text-xl font-bold">The team</h2>
+        <p className="text-sm text-inksoft">Seven employees, one job each. Pause anyone and the rest keep going.</p>
+      </div>
+      <div className="flex flex-wrap gap-4">
+        {AGENT_NAMES.map(name => {
+          const meta = AGENTS[name];
+          const s = agents[name];
+          const isPaused = paused.has(name);
+          const stale = !s?.last_run_at || Date.now() - new Date(s.last_run_at).getTime() > 10 * 60000;
+          return (
+            <article key={name} className="flex-[1_1_280px] min-w-0 rounded-2xl bg-panel border border-line p-4 flex flex-col gap-3">
+              <div className="flex items-center gap-3">
+                <div aria-hidden="true" className="w-11 h-11 rounded-xl flex items-center justify-center font-display font-bold text-void" style={{ background: meta.color }}>{name.slice(0, 2).replace(/^./, c => c.toUpperCase())}</div>
+                <div>
+                  <div className="font-display font-bold">{name[0].toUpperCase() + name.slice(1)} <span className="text-inksoft font-normal">· {meta.role}</span></div>
+                  <div className="text-xs text-inksoft">Last ran {ago(s?.last_run_at ?? null)}</div>
+                </div>
+              </div>
+              <p className="text-sm text-ink2">{meta.job}</p>
+              <div className="flex gap-2">
+                {meta.stats.map(([key, label]) => (
+                  <div key={key} className="flex-1 rounded-lg bg-void px-3 py-2">
+                    <div className="font-display font-bold text-lg">{s?.stats?.[key] != null ? String(s.stats[key]) : '—'}</div>
+                    <div className="text-[11px] text-inksoft">{label}</div>
+                  </div>
+                ))}
+              </div>
+              {s?.last_error && <div className="text-xs text-red-300 break-words">Last error: {s.last_error}</div>}
+              <div className="flex items-center gap-2 border-t border-line pt-3">
+                <span aria-hidden="true" className={`w-2 h-2 rounded-full flex-none ${isPaused ? 'bg-inkfaint' : stale ? 'bg-amber-400' : 'bg-green-400'}`} />
+                <span className="flex-1 min-w-0 text-sm text-ink2 truncate">{isPaused ? 'Paused by you' : stale ? 'Not reporting' : s?.status_line ?? 'Working'}</span>
+                <button type="button" onClick={() => onToggle(name)} className="min-h-[40px] px-3 rounded-lg border border-line2 text-sm flex items-center gap-1.5 hover:bg-line/50">
+                  {isPaused ? <><Play size={14} /> Resume</> : <><Pause size={14} /> Pause</>}
+                </button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+// ─── Settings ───────────────────────────────────────────────
+const FIELDS: { key: keyof Company; label: string; hint: string; step?: number }[] = [
+  { key: 'monthly_goal', label: 'Monthly profit goal (€)', hint: 'What Ledger measures the month against' },
+  { key: 'min_net_flip', label: 'Profit floor per flip (€)', hint: 'Appraiser ignores anything below this' },
+  { key: 'min_net_repair', label: 'Profit floor per repair (€)', hint: 'Repairs take your time — keep this higher' },
+  { key: 'max_buy_price', label: 'Most you pay for one item (€)', hint: '' },
+  { key: 'max_stock_value', label: 'Most money tied up at once (€)', hint: 'Unsold stock + offers in flight' },
+  { key: 'messages_per_day', label: 'Offers per day', hint: 'Protects your Wallapop account' },
+  { key: 'max_pickup_km', label: 'Pickup radius (km)', hint: 'Further away → buy with shipping' },
+  { key: 'sell_costs', label: 'Cost per resale (€)', hint: 'Cleaning, packaging, a listing bump' },
+  { key: 'pickup_cost', label: 'Cost per pickup (€)', hint: 'Fuel / transport' },
+  { key: 'ship_buy_cost', label: 'Cost when buying shipped (€)', hint: 'Shipping + buyer protection' },
+  { key: 'quiet_start_hour', label: 'Quiet hours start (0–23)', hint: 'No pings, except €100+ deals' },
+  { key: 'quiet_end_hour', label: 'Quiet hours end (0–23)', hint: '' },
+  { key: 'home_lat', label: 'Home latitude', hint: 'Where pickup runs start', step: 0.0001 },
+  { key: 'home_lng', label: 'Home longitude', hint: '', step: 0.0001 },
+];
+
+function Settings({ company, searches, onSaved }: { company: Company; searches: Search[]; onSaved: () => void }) {
+  const [form, setForm] = useState<Record<string, string>>(() => Object.fromEntries(FIELDS.map(f => [f.key, String(company[f.key] ?? '')])));
+  const [saved, setSaved] = useState(false);
+  const [newSearch, setNewSearch] = useState({ keyword: '', kind: 'flip' as 'flip' | 'repair', min: '', max: '' });
+
+  const save = async () => {
+    const patch: Partial<Company> = {};
+    for (const f of FIELDS) {
+      const v = Number(form[f.key]);
+      if (Number.isFinite(v)) (patch as Record<string, number>)[f.key] = v;
+    }
+    if (await updateCompany(patch)) { setSaved(true); setTimeout(() => setSaved(false), 2500); onSaved(); }
+  };
+
+  const add = async () => {
+    if (!newSearch.keyword.trim()) return;
+    const ok = await addSearch({
+      keyword: newSearch.keyword.trim().toLowerCase(), kind: newSearch.kind,
+      min_price: newSearch.min ? Number(newSearch.min) : null, max_price: newSearch.max ? Number(newSearch.max) : null,
+    });
+    if (ok) { setNewSearch({ keyword: '', kind: 'flip', min: '', max: '' }); onSaved(); }
+  };
+
+  const input = 'w-full mt-1 bg-void border border-line2 rounded-lg px-3 py-2 text-ink focus:outline-none focus:border-accent';
+  return (
+    <section className="flex flex-wrap gap-5 items-start">
+      <div className="flex-[999_1_520px] min-w-0 rounded-2xl bg-panel border border-line p-5">
+        <h2 className="font-display text-xl font-bold">House rules</h2>
+        <p className="text-sm text-inksoft mb-4">Every employee follows these.</p>
+        <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
+          {FIELDS.map(f => (
+            <label key={f.key} className="text-sm">
+              <span className="text-ink2">{f.label}</span>
+              <input type="number" step={f.step ?? 1} className={input} value={form[f.key]} onChange={e => setForm(prev => ({ ...prev, [f.key]: e.target.value }))} />
+              {f.hint && <span className="text-xs text-inksoft">{f.hint}</span>}
+            </label>
+          ))}
+        </div>
+        <button type="button" onClick={save} className="mt-5 min-h-[44px] px-5 rounded-xl bg-accent hover:bg-accent-light text-void font-bold">{saved ? 'Saved' : 'Save rules'}</button>
+      </div>
+
+      <div className="flex-[1_1_320px] min-w-0 flex flex-col gap-5">
+        <div className="rounded-2xl bg-panel border border-line p-5 text-sm">
+          <h2 className="font-display text-lg font-bold flex items-center gap-2"><Send size={16} /> Telegram</h2>
+          {company.telegram_chat_id ? (
+            <>
+              <p className="text-ink2 mt-2">Linked. Deals and decisions arrive in your Telegram chat with Approve / Skip buttons.</p>
+              <button type="button" onClick={async () => { if (await updateCompany({ telegram_chat_id: null })) onSaved(); }} className="mt-3 min-h-[40px] px-3 rounded-lg border border-line2 hover:bg-line/50">Unlink</button>
+            </>
+          ) : (
+            <ol className="list-decimal pl-5 mt-2 flex flex-col gap-1.5 text-ink2">
+              <li>In Telegram, open <b>@BotFather</b>, send <code>/newbot</code>, and copy the token it gives you.</li>
+              <li>In Railway › wallapop-hunter-api › Variables, add <code>TELEGRAM_BOT_TOKEN</code> with that token.</li>
+              <li>Open your new bot and send: <code className="text-accent-light">/start {company.telegram_link_code}</code></li>
+            </ol>
+          )}
+        </div>
+
+        <div className="rounded-2xl bg-panel border border-line p-5 text-sm">
+          <h2 className="font-display text-lg font-bold">Scout’s searches</h2>
+          <p className="text-inksoft mb-3">Flip = resell as is. Repair = broken, for Fixer.</p>
+          <ul className="flex flex-col gap-1.5 max-h-80 overflow-y-auto pr-1">
+            {searches.map(s => (
+              <li key={s.id} className="flex items-center gap-2">
+                <input type="checkbox" checked={s.active} aria-label={`Search ${s.keyword} active`} onChange={async () => { if (await updateSearch(s.id, { active: !s.active })) onSaved(); }} className="w-4 h-4 accent-violet-500" />
+                <span className={`flex-1 min-w-0 truncate ${s.active ? '' : 'text-inksoft line-through'}`}>{s.keyword}</span>
+                <span className="text-xs text-inksoft">{s.kind}{s.min_price != null || s.max_price != null ? ` · ${s.min_price ?? 0}–${s.max_price ?? '∞'}€` : ''}</span>
+                <button type="button" aria-label={`Delete search ${s.keyword}`} onClick={async () => { if (window.confirm(`Delete the search “${s.keyword}”?`) && await deleteSearch(s.id)) onSaved(); }} className="p-1.5 text-inksoft hover:text-red-300"><Trash2 size={14} /></button>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex flex-wrap gap-2 items-end">
+            <label className="flex-[1_1_140px]"><span className="text-xs text-inksoft">Keyword</span><input className={input} value={newSearch.keyword} onChange={e => setNewSearch(p => ({ ...p, keyword: e.target.value }))} placeholder="iphone 13 pro" /></label>
+            <label className="w-24"><span className="text-xs text-inksoft">Kind</span>
+              <select className={input} value={newSearch.kind} onChange={e => setNewSearch(p => ({ ...p, kind: e.target.value as 'flip' | 'repair' }))}><option value="flip">flip</option><option value="repair">repair</option></select>
+            </label>
+            <label className="w-20"><span className="text-xs text-inksoft">Min €</span><input type="number" className={input} value={newSearch.min} onChange={e => setNewSearch(p => ({ ...p, min: e.target.value }))} /></label>
+            <label className="w-20"><span className="text-xs text-inksoft">Max €</span><input type="number" className={input} value={newSearch.max} onChange={e => setNewSearch(p => ({ ...p, max: e.target.value }))} /></label>
+            <button type="button" onClick={add} className="min-h-[42px] px-3 rounded-lg bg-accent text-void font-bold flex items-center gap-1"><Plus size={14} /> Add</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -31,3 +31,7 @@ dist-electron
 *.njsproj
 *.sln
 *.sw?
+
+# Private data exports — never commit or serve these (public/ is published as-is by Vercel)
+public/*.csv
+INVESTMENTS*.csv

@@ -149,3 +149,9 @@ ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS seller_rating FLOAT;
 ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS seller_reviews INT;
 ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS views INT;
 ALTER TABLE vault_items   ADD COLUMN IF NOT EXISTS likes INT;
+-- Empire lot details (see supabase/migrations/2026-12-compusam-foundations.sql)
+ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS lot_id TEXT;
+ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS lot_name TEXT;
+ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS vendor TEXT;
+ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS lot_date TEXT;
+ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS lot_total_amount FLOAT;

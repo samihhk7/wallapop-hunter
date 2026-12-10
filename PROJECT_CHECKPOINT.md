@@ -2,7 +2,7 @@
 
 This file exists so that any agent (or human) picking this project up cold — after a
 lost session, on a new machine, whatever — can reconstruct the full picture without
-re-deriving it from scratch. Last updated: 2026-11-24.
+re-deriving it from scratch. Last updated: 2026-12-10.
 
 ## What it is
 
@@ -35,8 +35,9 @@ Not one deploy — three, and they can fail independently. The frontend being up
    a 404 `{"message":"Application not found"}` with header `x-railway-fallback: true`
    means the service isn't running — check Railway dashboard billing/suspension,
    don't assume it's a code bug.
-   Dashboard: railway.app/dashboard → project "Wallapop Hunter scraper CDN blocks" →
-   service "wallapop-hunter-api".
+   Dashboard: railway.com/dashboard → project "wallapop-hunter-api" → service
+   "wallapop-hunter-api". Deploys automatically from GitHub `main` (root `/server`),
+   region EU West, since 2026-12-10.
 
 3. **Database + Auth — Supabase** — project ref `cjuzfqgdbgctqufznyoy`
    (`https://cjuzfqgdbgctqufznyoy.supabase.co`). Postgres with row-level security
@@ -173,23 +174,80 @@ All dates are when the fix landed, oldest first.
    before assuming a code bug — `"Status":3` in that response means NXDOMAIN, i.e.
    the project is paused or deleted, not a code issue.
 
+## CompuSam foundations (2026-12-10, branch `compusam/foundations`)
+
+The Empire is being rebuilt as **CompuSam** — a team of AI employees that hunt,
+value, negotiate and organise pickups around the clock while you only approve.
+Plan and progress: `COMPUSAM_CHECKLIST.md`. Concept: https://claude.ai/artifact/PhBxkLvJa9EDAP891EsYrR
+
+Fixed before any agent runs 24/7:
+- **Empire deletes now reach Supabase** (`deleteInvestment`, "Delete all data"); they
+  used to only leave the screen and came back on reload.
+- **Every Vault item gets an id at creation** (`db.newVaultId()`). Items without one
+  made whole save batches fail (null primary key) or got re-inserted on every autosave.
+  Lot fields now persist — **needs `supabase/migrations/2026-12-compusam-foundations.sql`
+  run first** (until then, only items with lot details fail to save).
+- **History loads past 1,000 rows** (paged) and only touched rows are saved; brand-new
+  rows use insert-only so a half-failed load can't overwrite a listing's first price.
+- **Ghost verification and price-drop alerts actually run.** They were collected inside a
+  `setHistory(prev => …)` updater that React runs later, so the lists read right after it
+  were always empty. History updates now go through `historyRef` + `commitHistory()`.
+- **DB errors are visible** — `db.reportDbError()` → red box bottom-right (App) / banner
+  (Empire). A "can't reach the database" message hints at a paused Supabase project.
+- **`INVESTMENTSXMAIN.csv` removed** from `public/` and `src/components/vault/`; CSVs in
+  `public/` are git-ignored. Old Vercel deployment URLs may still serve it.
+- **API:** `/api/verify-items` only fetches Wallapop item links (it fetched any URL);
+  every Wallapop call has a timeout, retries with back-off, a 30 s pause after a 429 and a
+  global cap of 6 in flight (`server/wallapop.js`); scans stop when the client leaves —
+  detected on `res` 'close', because `req` 'close' fires as soon as the request is read
+  on current Node; auth middleware can't hang on a Supabase outage.
+- **Hunter Score** moved to `src/lib/scoring.ts`: price compared within the same
+  model/storage/condition (broken vs broken), suspicious only below half the median,
+  freshness from each listing's real age (`created_at` from the API), weights and
+  seller blacklist apply immediately.
+- Tests: `npm test` (scoring) and `cd server && npm test` (Wallapop client).
+
+## CompuSam — the agents (2026-12-10)
+
+Seven employees run inside the Railway API process when `COMPUSAM_ENABLED=true`
+(`server/compusam/index.js` starts them; each has its own timer and writes a heartbeat
+to `compusam_agent_status`). They use the service-role client, so **every query filters
+by `owner_id` itself**. Goal and house rules live in `compusam_company` (goal €1,500).
+
+| Employee | File | Every | Does |
+|---|---|---|---|
+| Scout | `agents/scout.js` | 60 s | 2 saved searches per tick, newest first, Spain mainland only |
+| Appraiser | `agents/appraiser.js` | 30 s | working listings → market from comparables → offer / walk-away → shortlist |
+| Fixer | `agents/fixer.js` | 45 s | broken listings → `repairs.js` catalog → shortlist if repaired flip clears €100 |
+| Closer | `agents/closer.js` | 30 s | shortlist → deal + offer card with Spanish message; expiries; acts on answers |
+| Dispatch | `agents/dispatch.js` | 2 min | accepted deals → pickup run (nearest-first) or "buy with shipping" |
+| Lister | `agents/lister.js` | 2 min | bought → Vault item + listing card; −5 % after 9 days unsold |
+| Ledger | `agents/ledger.js` | 5 min | month profit vs goal, pace, stock, pipeline; 07:30 summary; tidy-up |
+
+Flow of a deal: `proposed` (card on desk) → `offered` (you approved + sent) → `negotiating`
+→ `accepted` → `ready` / `repairing` → `listed` → `sold` (or `lost`). Steps only you know
+(seller said yes, countered, bought, repaired, sold) are buttons in HQ › Deals and in
+Telegram; both call `server/compusam/actions.js` via `POST /api/compusam/deals/:id`.
+Decisions are answered via `POST /api/compusam/decisions/:id`.
+
+**Messages are never sent automatically.** Approving copies the drafted message and opens
+the listing; you press send in Wallapop (protects your selling account).
+
+Pure, tested logic: `valuation.js`, `repairs.js`, `negotiation.js`, `routing.js`, `money.js`
+(`server/test/compusam.test.js`). Railway env: `COMPUSAM_ENABLED`, `TELEGRAM_BOT_TOKEN`
+(optional), plus the existing `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`, `FRONTEND_URL`.
+
 ## Known issues not yet fixed
 
-- **`public/INVESTMENTSXMAIN.csv`** — 96 rows of real purchase/resale/profit data,
-  committed to git and publicly served at
-  `wallapop-hunter.vercel.app/INVESTMENTSXMAIN.csv`. Anyone with the URL can see
-  actual margins. A duplicate copy also sits in `src/components/vault/`.
-- **`server/nixpacks.toml`** still installs Chromium and sets Puppeteer env vars
-  Railway doesn't need anymore — the scraper stopped using Puppeteer back in
-  `ef278fe`/`b41152c`. Dead weight slowing down Railway builds.
 - **Electron leftovers** — `electron/`, `src/main/`, `electron-builder.json5`, and an
   ~80MB `dist-electron/` are unused by the web app, left over from before the
   Electron→web conversion (`57db3c7`, 2026-08-24).
 - **Duplicate components** — `Dashboard` and `StockOverview` exist in both
-  `src/components/tracker/` and `src/components/vault/`.
-- **No rate limiting on the API** beyond per-request caps (`depth` clamped to ≤5,
-  `/api/verify-items` clamped to ≤200 URLs) — any logged-in user could hammer
-  Wallapop from the Railway IP.
+  `src/components/tracker/` and `src/components/vault/` (only `tracker/` is used).
+- **No per-user rate limit on the API** beyond per-request caps (`depth` ≤5,
+  `/api/verify-items` ≤200 URLs) and the global in-flight cap. Turn off public sign-ups
+  in Supabase so only you can log in.
+- Railway now deploys from GitHub (`main`, root `/server`) in EU West (changed 2026-12-10).
 
 ## Where to look for what
 
@@ -200,6 +258,7 @@ All dates are when the fix landed, oldest first.
   devices).
 - All Supabase reads/writes: `src/lib/db.ts`
 - Supabase client init: `src/lib/supabase.ts`
-- Scraping + accessory filter: `server/server.js`
+- API routes: `server/server.js`; Wallapop client + accessory filter + URL guard: `server/wallapop.js`
+- Hunter Score (pure, tested): `src/lib/scoring.ts`
 - Auth screen: `src/components/auth/AuthScreen.tsx`
 - DB schema + RLS policies: `supabase/schema.sql`
