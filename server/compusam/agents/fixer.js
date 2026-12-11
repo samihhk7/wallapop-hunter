@@ -3,7 +3,7 @@
 // the item as a WORKING unit, and shortlists it if the repaired flip clears the
 // repair profit floor.
 import { isAccessoryListing } from '../../wallapop.js';
-import { redFlag } from '../valuation.js';
+import { redFlag, notTheDevice } from '../valuation.js';
 import { diagnose } from '../repairs.js';
 import { valueListing, reclassify } from '../listings.js';
 import { shortlistIfProfitable } from './appraiser.js';
@@ -28,6 +28,7 @@ export const fixer = {
       if (listing.condition !== 'broken') continue; // re-read as working: the Appraiser's
       const flag = redFlag(listing.title, listing.description);
       if (flag) { await ctx.rejectListing(owner, listing.id, flag); rejected++; continue; }
+      if (notTheDevice(listing.title, listing.product_type)) { await ctx.rejectListing(owner, listing.id, 'not the device itself (a part, accessory, lot or look-alike)'); rejected++; continue; }
       if (!listing.model) { await ctx.rejectListing(owner, listing.id, 'model not clear from the title'); rejected++; continue; }
 
       const repair = diagnose({ title: listing.title, description: listing.description, productType: listing.product_type, model: listing.model });

@@ -23,7 +23,8 @@ const rank = (a) => (Number(a.score) || Number(a.expected_net) || 0) *
 
 const MAX_PENDING_OFFERS = 8;      // offers waiting on your desk at once
 const MAX_QUEUED_OFFERS = 5;       // autopilot: offers waiting for the extension at once (kept fresh)
-const QUEUE_TTL_HOURS = 3;         // autopilot: an offer the extension hasn't sent by then comes back to your desk
+const QUEUE_TTL_HOURS = 3;         // Chrome closed: a queued offer comes back to your desk after this
+const QUEUE_MAX_HOURS = 16;        // Chrome running: queued offers wait out quiet hours, but not forever
 const OFFER_TTL_HOURS = 24;        // an unanswered offer card expires (the listing has probably moved on)
 const NO_REPLY_DAYS = 5;           // a sent offer with no news is written off (the inbox follows up twice before that)
 
@@ -52,32 +53,38 @@ export const closer = {
       await ctx.telegram?.markAnswered(company, d.id, '⌛ Expired');
     }
 
-    // 2b. Re-check offers still on the desk with today's rules (titles that don't
-    // actually name the product, accessories) and withdraw the ones that fail.
+    // 2b. Re-check offers on the desk AND waiting in the send queue with today's
+    // rules (titles that don't name the product, accessories, look-alikes such as
+    // a PlayStation Portal) and withdraw the ones that fail.
     const onDesk = must(await ctx.db.from('compusam_decisions')
       .select('id, deal_id, kind, deal:compusam_deals!inner(kind, listing:compusam_listings!inner(id, title, description, model))')
-      .eq('owner_id', owner).eq('status', 'pending').in('kind', ['buy', 'repair']), 'load desk') || [];
+      .eq('owner_id', owner).in('kind', ['buy', 'repair'])
+      .or('status.eq.pending,and(status.eq.approved,send_status.eq.queued)'), 'load desk') || [];
     for (const d of onDesk) {
       const l = d.deal?.listing;
       if (!l || isGenuine(l, d.deal?.kind)) continue;
-      must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true }).eq('id', d.id), 'withdraw');
+      must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true, send_status: null }).eq('id', d.id), 'withdraw');
       await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'not the product it was valued as' });
       await ctx.rejectListing(owner, l.id, 'not the product it was valued as (accessory or other model)');
       await ctx.telegram?.markAnswered(company, d.id, '↩ Withdrawn');
       await ctx.log(owner, 'closer', `Withdrew the offer for “${l.title}” — it isn't the product it was valued as.`);
     }
 
-    // 2c. Autopilot offers the extension never got to (Chrome closed?): back to your desk
+    // 2c. Queued offers the extension never got to: back to your desk. With Chrome
+    // closed, after 3 h. With it running they're only waiting for quiet hours or the
+    // daily limit, so they stay queued (an offer queued at 23:05 goes at 08:00) —
+    // unless they've waited so long the listing has probably moved on.
+    const queueTtl = extensionLive(company) ? QUEUE_MAX_HOURS : QUEUE_TTL_HOURS;
     const stuck = must(await ctx.db.from('compusam_decisions').select('id')
       .eq('owner_id', owner).eq('status', 'approved').eq('send_status', 'queued').in('kind', ['buy', 'repair'])
-      .lt('decided_at', new Date(now - QUEUE_TTL_HOURS * 3600000).toISOString()), 'load stuck offers') || [];
+      .lt('decided_at', new Date(now - queueTtl * 3600000).toISOString()), 'load stuck offers') || [];
     for (const d of stuck) {
       must(await ctx.db.from('compusam_decisions').update({
         status: 'pending', send_status: null, decided_at: null, notified: false,
         expires_at: new Date(now.getTime() + OFFER_TTL_HOURS * 3600000).toISOString(),
       }).eq('id', d.id).eq('send_status', 'queued'), 'return stuck offer');
     }
-    if (stuck.length) await ctx.log(owner, 'closer', `${stuck.length} autopilot offer${stuck.length > 1 ? 's' : ''} weren't sent within ${QUEUE_TTL_HOURS} h (is Chrome with the extension running?). Back on your desk.`);
+    if (stuck.length) await ctx.log(owner, 'closer', `${stuck.length} queued offer${stuck.length > 1 ? 's' : ''} weren't sent within ${queueTtl} h${queueTtl === QUEUE_TTL_HOURS ? ' (is Chrome with the extension running?)' : ''}. Back on your desk.`);
 
     // 3. Sent offers that never got an answer
     const silent = must(await ctx.db.from('compusam_deals').select('id')

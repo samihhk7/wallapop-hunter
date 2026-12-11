@@ -87,6 +87,8 @@ export interface Decision {
   created_at: string;
   send_status?: string | null;
   send_error?: string | null;
+  decided_at?: string | null;
+  sent_at?: string | null;
 }
 
 export interface Deal {
@@ -122,6 +124,8 @@ export interface Search { id: string; keyword: string; kind: 'flip' | 'repair'; 
 export interface HQData {
   company: Company | null;
   decisions: Decision[];
+  queue: Decision[];                                   // approved, waiting for the Chrome extension
+  sentRecent: Pick<Decision, 'kind' | 'sent_at'>[];    // sent by the extension in the last 24 h
   deals: Deal[];
   agents: AgentStatus[];
   events: CsEvent[];
@@ -135,7 +139,7 @@ async function userId(): Promise<string | null> {
 
 export async function loadHQ(): Promise<HQData> {
   const uid = await userId();
-  if (!uid) return { company: null, decisions: [], deals: [], agents: [], events: [], searches: [] };
+  if (!uid) return { company: null, decisions: [], queue: [], sentRecent: [], deals: [], agents: [], events: [], searches: [] };
 
   const loaded = await supabase.from('compusam_company').select('*').maybeSingle();
   const companyError = loaded.error;
@@ -149,20 +153,25 @@ export async function loadHQ(): Promise<HQData> {
   }
 
   const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString();
-  const [decisions, deals, agents, events, searches] = await Promise.all([
+  const dayAgo = new Date(Date.now() - 86400000).toISOString();
+  const [decisions, queue, sentRecent, deals, agents, events, searches] = await Promise.all([
     supabase.from('compusam_decisions').select('*').eq('status', 'pending').order('created_at', { ascending: false }).limit(60),
+    supabase.from('compusam_decisions').select('*').eq('status', 'approved').eq('send_status', 'queued').order('decided_at', { ascending: true }).limit(40),
+    supabase.from('compusam_decisions').select('kind, sent_at').eq('send_status', 'sent').gte('sent_at', dayAgo).limit(500),
     supabase.from('compusam_deals').select('*, listing:compusam_listings(title, url, image, city, price)')
       .or(`status.not.in.(sold,lost),updated_at.gte."${monthAgo}"`).order('updated_at', { ascending: false }).limit(150),
     supabase.from('compusam_agent_status').select('*'),
     supabase.from('compusam_events').select('id, agent, message, created_at').order('created_at', { ascending: false }).limit(40),
     supabase.from('compusam_searches').select('*').order('kind').order('keyword'),
   ]);
-  for (const [ctx, r] of [['loadDecisions', decisions], ['loadDeals', deals], ['loadAgents', agents], ['loadEvents', events], ['loadSearches', searches]] as const) {
+  for (const [ctx, r] of [['loadDecisions', decisions], ['loadQueue', queue], ['loadSent', sentRecent], ['loadDeals', deals], ['loadAgents', agents], ['loadEvents', events], ['loadSearches', searches]] as const) {
     if (r.error) reportDbError(ctx, r.error);
   }
   return {
     company: (company as Company) ?? null,
     decisions: (decisions.data as Decision[]) ?? [],
+    queue: (queue.data as Decision[]) ?? [],
+    sentRecent: (sentRecent.data as HQData['sentRecent']) ?? [],
     deals: (deals.data as Deal[]) ?? [],
     agents: (agents.data as AgentStatus[]) ?? [],
     events: (events.data as CsEvent[]) ?? [],
@@ -189,6 +198,24 @@ async function callApi(path: string, body: unknown): Promise<{ ok: boolean; erro
 
 export const answerDecision = (id: string, answer: 'approve' | 'skip' | 'autosend') =>
   callApi(`/api/compusam/decisions/${id}`, { answer });
+
+// "Back to desk": take a queued message out of the Chrome extension's queue
+export const unqueueDecision = (id: string) => callApi(`/api/compusam/decisions/${id}/unqueue`, {});
+
+// Why the queue isn't moving, in plain words (null = sending). Same rules as the
+// server's queueWait (server/compusam/actions.js).
+const madridHour = () => Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Europe/Madrid' }).format(new Date()));
+export const madridDay = (iso: string | Date) => new Date(iso).toLocaleDateString('en-CA', { timeZone: 'Europe/Madrid' });
+export function queueWait(c: Company, offersToday: number, kind: string = 'buy'): string | null {
+  const seen = c.ext_seen_at && Date.now() - Date.parse(c.ext_seen_at) < 10 * 60000;
+  if (!seen) return 'the Chrome extension isn’t running: messages go out once Chrome is open with the extension on';
+  if (!c.ext_live) return 'the extension is in dry run: it fills messages in but doesn’t send them';
+  const h = madridHour();
+  const quiet = c.quiet_start_hour > c.quiet_end_hour ? h >= c.quiet_start_hour || h < c.quiet_end_hour : h >= c.quiet_start_hour && h < c.quiet_end_hour;
+  if (quiet) return `quiet hours: messages go out at ${String(c.quiet_end_hour).padStart(2, '0')}:00`;
+  if (['buy', 'repair'].includes(kind) && offersToday >= c.messages_per_day) return `today’s new-offer limit is reached (${offersToday}/${c.messages_per_day}): offers go out tomorrow, replies still go`;
+  return null;
+}
 
 // Chat cards: "I'll handle this chat" (the team stops answering it), or your own words
 export const takeOverChat = (id: string) => callApi(`/api/compusam/decisions/${id}/takeover`, {});

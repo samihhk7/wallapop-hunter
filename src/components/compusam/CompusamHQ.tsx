@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import {
   loadHQ, answerDecision, dealAction, changeOffer, updateCompany, addSearch, updateSearch, deleteSearch, takeOverChat, sendOwnReply,
-  AGENT_NAMES, type HQData, type Decision, type Deal, type AgentStatus, type Company, type Search,
+  unqueueDecision, queueWait, madridDay, AGENT_NAMES, type HQData, type Decision, type Deal, type AgentStatus, type Company, type Search,
 } from '../../lib/compusam';
 
 const AGENTS: Record<string, { role: string; color: string; job: string; stats: [string, string][] }> = {
@@ -40,6 +40,9 @@ const ago = (iso: string | null) => {
   return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} d ago`;
 };
 const time = (iso: string) => new Date(iso).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+const queuedToast = (wait: unknown) => typeof wait === 'string' && wait
+  ? `Queued. Not yet: ${wait}. See “Sending queue” on your desk.`
+  : 'Queued — your Chrome extension sends it in a minute or two';
 
 type Tab = 'desk' | 'deals' | 'team' | 'settings';
 
@@ -90,7 +93,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
       setBusy(null);
       if (r.ok) {
         setData(prev => prev ? { ...prev, decisions: prev.decisions.filter(x => x.id !== d.id) } : prev);
-        setToast(a === 'own' ? 'Queued — your Chrome extension will send it' : 'The team won’t answer this chat any more');
+        setToast(a === 'own' ? queuedToast(r.wait) : 'The team won’t answer this chat any more');
       }
       refresh();
       return;
@@ -104,7 +107,16 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
     const r = await answerDecision(d.id, a);
     setBusy(null);
     if (r.ok) setData(prev => prev ? { ...prev, decisions: prev.decisions.filter(x => x.id !== d.id) } : prev);
-    if (r.ok && a === 'autosend') setToast('Queued — your Chrome extension will send it');
+    if (r.ok && a === 'autosend') setToast(queuedToast(r.wait));
+    if (!r.ok) setToast(`Didn’t work: ${r.error ?? 'unknown error'}`);
+    refresh();
+  };
+
+  const unqueue = async (d: Decision) => {
+    setBusy(d.id);
+    const r = await unqueueDecision(d.id);
+    setBusy(null);
+    setToast(r.ok ? 'Back on your desk — not sent' : `Didn’t work: ${r.error ?? 'unknown error'}`);
     refresh();
   };
 
@@ -188,7 +200,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
         ) : (
           <>
             <GoalBar goal={goal} profit={profit} ledger={ledger} alive={alive} />
-            {tab === 'desk' && <Desk data={data} busy={busy} onAnswer={answer} onCopy={copy} onOwnOffer={ownOffer} />}
+            {tab === 'desk' && <Desk data={data} busy={busy} onAnswer={answer} onCopy={copy} onOwnOffer={ownOffer} onUnqueue={unqueue} />}
             {tab === 'deals' && <Deals deals={data.deals} busy={busy} onAct={act} />}
             {tab === 'team' && <Team agents={agentsByName} paused={paused} onToggle={togglePause} />}
             {tab === 'settings' && <Settings company={company} searches={data.searches} onSaved={refresh} />}
@@ -237,7 +249,7 @@ function GoalBar({ goal, profit, ledger, alive }: { goal: number; profit: number
 }
 
 // ─── Desk ───────────────────────────────────────────────────
-function Desk({ data, busy, onAnswer, onCopy, onOwnOffer }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: Answer) => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
+function Desk({ data, busy, onAnswer, onCopy, onOwnOffer, onUnqueue }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: Answer) => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void; onUnqueue: (d: Decision) => void }) {
   return (
     <section className="flex flex-wrap gap-5 items-start">
       <div className="flex-[999_1_560px] min-w-0 flex flex-col gap-3">
@@ -245,7 +257,8 @@ function Desk({ data, busy, onAnswer, onCopy, onOwnOffer }: { data: HQData; busy
           <h2 className="font-display text-xl font-bold">Your desk</h2>
           <span className="text-sm text-inksoft">{data.decisions.length} waiting · +{euro(data.decisions.reduce((a, d) => a + (Number(d.expected_net) || 0), 0))} if you approve all</span>
         </div>
-        <p className="text-sm text-inksoft -mt-1">Nothing is bought, sent or listed until you tap. “Copy & open chat” copies the message and opens the listing — tap Chat, paste, send.</p>
+        <p className="text-sm text-inksoft -mt-1">Nothing is bought, sent or listed until you tap. “Auto-send” hands the message to your Chrome extension; “Copy & open chat” lets you send it yourself.</p>
+        {data.company && <SendQueue company={data.company} queue={data.queue} sentRecent={data.sentRecent} busy={busy} onUnqueue={onUnqueue} />}
         {data.decisions.length === 0 && (
           <div className="rounded-xl border border-dashed border-line2 p-6 text-center text-inksoft">Nothing waiting. The team will put deals here as they find them.</div>
         )}
@@ -289,6 +302,45 @@ function MessageBox({ label, text, onCopy }: { label: string; text?: string; onC
         <button type="button" onClick={() => onCopy(text)} className="flex items-center gap-1 text-xs text-accent-light hover:text-ink px-2 py-1"><Copy size={12} /> Copy</button>
       </div>
       <p className="text-sm mt-1 whitespace-pre-line">{text}</p>
+    </div>
+  );
+}
+
+// What's waiting for the Chrome extension, and why it isn't moving if it isn't.
+function SendQueue({ company, queue, sentRecent, busy, onUnqueue }: { company: Company; queue: Decision[]; sentRecent: HQData['sentRecent']; busy: string | null; onUnqueue: (d: Decision) => void }) {
+  const today = madridDay(new Date());
+  const sentToday = sentRecent.filter(s => s.sent_at && madridDay(s.sent_at) === today);
+  const offersToday = sentToday.filter(s => s.kind === 'buy' || s.kind === 'repair').length;
+  if (queue.length === 0 && sentToday.length === 0) return null;
+  const offersQueued = queue.some(q => q.kind === 'buy' || q.kind === 'repair');
+  const wait = queueWait(company, offersToday, offersQueued && queue.every(q => q.kind === 'buy' || q.kind === 'repair') ? 'buy' : 'chat');
+  return (
+    <div className="rounded-2xl border border-line bg-panel p-4 flex flex-col gap-3" aria-label="Sending queue">
+      <div className="flex flex-wrap justify-between items-baseline gap-2">
+        <h3 className="font-display font-bold flex items-center gap-2"><Bot size={16} /> Sending queue</h3>
+        <span className="text-sm text-inksoft">{queue.length} waiting · {sentToday.length} sent today · {offersToday}/{company.messages_per_day} new offers</span>
+      </div>
+      {queue.length > 0 && (
+        <p className={`text-sm rounded-lg px-3 py-2 ${wait ? 'bg-amber-950/40 border border-amber-800 text-amber-200' : 'bg-green-950/30 border border-green-900 text-green-300'}`}>
+          {wait ? <>On hold: {wait}.</> : <>Sending now: one message about every minute, replies first.</>}
+        </p>
+      )}
+      {queue.length > 0 && (
+        <ul className="flex flex-col divide-y divide-line">
+          {queue.map(q => (
+            <li key={q.id} className="py-2 flex items-center gap-3">
+              <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded" style={{ background: `${KIND_COLOR[q.kind]}22`, color: KIND_COLOR[q.kind] }}>{KIND_LABEL[q.kind]}</span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm truncate">{q.payload?.listing?.title ?? q.title}</div>
+                <div className="text-xs text-inksoft truncate">“{q.payload?.message}”{q.decided_at ? ` · queued ${time(q.decided_at)}` : ''}</div>
+              </div>
+              <button type="button" disabled={busy === q.id} onClick={() => onUnqueue(q)} className="shrink-0 min-h-[36px] px-3 rounded-lg border border-line2 text-xs text-ink2 hover:text-ink disabled:opacity-50">
+                Back to desk
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

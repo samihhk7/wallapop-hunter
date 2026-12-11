@@ -15,6 +15,20 @@ const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').
 export const extensionLive = (company, now = Date.now()) =>
   !!(company?.ext_live && company.ext_seen_at && now - Date.parse(company.ext_seen_at) < 10 * 60000);
 
+export const isQuietHour = (company, hour) => company.quiet_start_hour > company.quiet_end_hour
+  ? hour >= company.quiet_start_hour || hour < company.quiet_end_hour
+  : hour >= company.quiet_start_hour && hour < company.quiet_end_hour;
+
+// Why a queued message hasn't gone out yet, in plain words (null = it's next).
+export function queueWait(company, { hour, offersToday = 0, kind = 'buy', now = Date.now() }) {
+  const seen = company.ext_seen_at && now - Date.parse(company.ext_seen_at) < 10 * 60000;
+  if (!seen) return 'the Chrome extension isn\'t running: it goes out once Chrome is open with the extension on';
+  if (!company.ext_live) return 'the extension is in dry run: it fills the message in but doesn\'t send it';
+  if (isQuietHour(company, hour)) return `quiet hours: it goes out at ${String(company.quiet_end_hour).padStart(2, '0')}:00`;
+  if (OFFER_KINDS.includes(kind) && offersToday >= company.messages_per_day) return `today's new-offer limit is reached (${offersToday}/${company.messages_per_day}): it goes out tomorrow`;
+  return null;
+}
+
 export async function answerDecision(ctx, ownerId, decisionId, answer) {
   const status = ANSWERS[answer];
   if (!status) return { ok: false, error: 'answer must be approve, autosend or skip' };
@@ -30,8 +44,25 @@ export async function answerDecision(ctx, ownerId, decisionId, answer) {
   // Auto-send: the deal moves on only once your Chrome reports the message sent
   if (!autosend) await processDecision(ctx, updated);
   const company = await ctx.company(ownerId);
-  await ctx.telegram?.markAnswered(company, d.id, autosend ? '🤖 Queued — your Chrome will send it' : status === 'approved' ? '✅ Done' : '⏭ Skipped');
-  return { ok: true, decision: updated };
+  let wait = null;
+  if (autosend) {
+    const offersToday = OFFER_KINDS.includes(d.kind) ? await offersSentToday(ctx, ownerId) : 0;
+    wait = queueWait(company, { hour: ctx.madridHour(), offersToday, kind: d.kind });
+  }
+  await ctx.telegram?.markAnswered(company, d.id, autosend ? `🤖 Queued — ${wait ? esc(wait) : 'your Chrome sends it in a minute or two'}` : status === 'approved' ? '✅ Done' : '⏭ Skipped');
+  return { ok: true, decision: updated, ...(autosend ? { wait } : {}) };
+}
+
+const offersSentToday = (ctx, owner) =>
+  ctx.count('compusam_decisions', q => q.eq('owner_id', owner).in('kind', OFFER_KINDS).eq('send_status', 'sent').gte('sent_at', ctx.todayStartIso()));
+
+// "Back to desk": take a queued message out of the send queue
+export async function unqueueDecision(ctx, ownerId, decisionId) {
+  const updated = must(await ctx.db.from('compusam_decisions')
+    .update({ status: 'pending', decided_at: null, send_status: null, send_error: null, notified: true })
+    .eq('owner_id', ownerId).eq('id', decisionId).eq('status', 'approved').eq('send_status', 'queued')
+    .select('id').maybeSingle(), 'unqueue decision');
+  return updated ? { ok: true } : { ok: false, error: 'it isn\'t waiting to be sent any more' };
 }
 
 // ─── Auto-send (the CompuSam Chrome extension) ───────────────
@@ -53,12 +84,8 @@ export async function sendQueue(ctx, company, mode = null) {
   if (mode === 'live' || mode === 'dry') {
     must(await ctx.db.from('compusam_company').update({ ext_seen_at: new Date().toISOString(), ext_live: mode === 'live' }).eq('owner_id', owner), 'extension heartbeat');
   }
-  const hour = ctx.madridHour();
-  const quiet = company.quiet_start_hour > company.quiet_end_hour
-    ? hour >= company.quiet_start_hour || hour < company.quiet_end_hour
-    : hour >= company.quiet_start_hour && hour < company.quiet_end_hour;
-  if (quiet) return { items: [], waiting: 'quiet hours' };
-  const offersToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).in('kind', OFFER_KINDS).eq('send_status', 'sent').gte('sent_at', ctx.todayStartIso()));
+  if (isQuietHour(company, ctx.madridHour())) return { items: [], waiting: `quiet hours until ${String(company.quiet_end_hour).padStart(2, '0')}:00` };
+  const offersToday = await offersSentToday(ctx, owner);
   const limit = company.messages_per_day;
   const rows = must(await ctx.db.from('compusam_decisions')
     .select('id, kind, title, payload, decided_at, deal:compusam_deals(listing:compusam_listings(wallapop_id, url, title))')

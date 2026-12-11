@@ -294,3 +294,50 @@ test('inbox: AI cost per reply stays tiny on the default model', async () => {
   assert.ok(AI_BUDGET_USD <= 5);
   assert.ok(costUsd({ input_tokens: 2500, output_tokens: 600 }, 'claude-opus-5-5') > perReply * 20);
 });
+
+// ─── Is it the device itself? ───────────────────────────────
+import { notTheDevice } from '../compusam/valuation.js';
+import { queueWait } from '../compusam/actions.js';
+
+test('look-alikes, games, parts and lots are not the device', () => {
+  const not = [
+    ['PlayStation Portal ps5', 'ps5'], ['Ps5 portal', 'ps5'], ['PS5 PORTABLE', 'ps5'], ['DualSense Edge PS5', 'ps5'],
+    ['(NUEVAS) Gafas VR2 PS5', 'ps5'], ['Logitech G923 (PS5, PS4 y PC)', 'ps5'], ['GTA 6 ps5', 'ps5'],
+    ['Lote completo de 24 juegos PS4 y PS5', 'ps5'], ['PS5 mando dualsense blanco', 'ps5'],
+    ['Pantalla MacBook Air 13" A2179 (2020) Plata', 'macbook'], ['Pantalla Original iPhone 14 Pro', 'iphone'],
+    ['Lote de 50 iPhone 7', 'iphone'], ['2 iPhone 13 128GB Azul', 'iphone'], ['Apple Pencil 2 iPad', 'ipad'],
+    ['Apple Magic Keyboard iPad Pro 13" (M4/M5)', 'ipad'], ['Mario Kart 8 Deluxe Nintendo Switch', 'switch'],
+    ['Steam Deck Dock oficial', 'steamdeck'],
+  ];
+  for (const [t, type] of not) assert.equal(notTheDevice(t, type), true, t);
+  assert.equal(modelAndVariant('PlayStation Portal ps5').model, null, 'no model: never valued as a console');
+});
+
+test('real devices, bundles and damage-first titles still count', () => {
+  const ok = [
+    ['Ps5 usada un mes', 'ps5'], ['Consola Sony PlayStation 5 (PS5) 1TB + GTA 6', 'ps5'], ['PS5 FAT original + mando DualSense', 'ps5'],
+    ['PlayStation 5 Lector de discos + Mando', 'ps5'], ['Ps5 fat sin mando', 'ps5'], ['play station 5 (ps5)', 'ps5'],
+    ['SELLADA PS5 Slim Digital', 'ps5'], ['GARANTÍA -> iPhone 14 Pro 128GB 100%', 'iphone'], ['256GB iPhone 13 Pro Max 100%', 'iphone'],
+    ['(SOLO ENTREGA EN PERSONA) iPhone 13 mini 128GB', 'iphone'], ['DISPONIBLE!iPhone 13 Pro Max 512GB Verde', 'iphone'],
+    ['Pantalla rota iPhone 12', 'iphone'], ['Para piezas iPhone 11', 'iphone'], ['Liquidación iPhone 13', 'iphone'],
+    ['2020 MacBook Pro 13 | 16GB / 500 GB Intel i5', 'macbook'], ['Solo hoy!  MacBook Pro 16” i9 (2019)', 'macbook'],
+    ['Sin abrir - IPad mini 6 ( Wi-Fi, 64 GB )', 'ipad'], ['iPad Air 5 64GB Apple Pencil', 'ipad'], ['iPad 9 64GB con funda', 'ipad'],
+    ['+15 juegos! Nintendo Switch Gris', 'switch'], ['Nintendo Switch OLED + juegos', 'switch'], ['IMPOLUTA Nintendo Switch Azul y Rojo', 'switch'],
+    ['SIN USO/ Steam deck 256gb LCD', 'steamdeck'], ['Valve Steam Deck OLED 512GB', 'steamdeck'], ['Iphone 14 Pro IDEAL', 'iphone'],
+  ];
+  for (const [t, type] of ok) assert.equal(notTheDevice(t, type), false, t);
+  assert.equal(modelAndVariant('SELLADA PS5 Slim Digital').model, 'ps5 digital');
+});
+
+// ─── Auto-send queue ────────────────────────────────────────
+test('auto-send says why a queued message is waiting', () => {
+  const now = Date.parse('2026-12-11T22:10:00Z');
+  const company = { quiet_start_hour: 23, quiet_end_hour: 8, messages_per_day: 30, ext_live: true, ext_seen_at: '2026-12-11T22:09:00Z' };
+  assert.match(queueWait(company, { hour: 23, now }), /quiet hours: it goes out at 08:00/);
+  assert.match(queueWait(company, { hour: 2, now }), /08:00/);
+  assert.equal(queueWait(company, { hour: 10, now }), null, 'sends now');
+  assert.match(queueWait(company, { hour: 10, offersToday: 30, now }), /limit is reached \(30\/30\)/);
+  assert.equal(queueWait(company, { hour: 10, offersToday: 30, kind: 'chat', now }), null, 'replies have no daily limit');
+  assert.match(queueWait({ ...company, ext_live: false }, { hour: 10, now }), /dry run/);
+  assert.match(queueWait({ ...company, ext_seen_at: '2026-12-11T20:00:00Z' }, { hour: 10, now }), /isn't running/);
+});

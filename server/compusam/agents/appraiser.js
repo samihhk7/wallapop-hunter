@@ -8,7 +8,7 @@
 //     condition rating, damage in the full description, battery health, seller
 //     reviews. Then the final offer, and a score to rank it on your desk.
 import { fetchWallapopItemPage, isAccessoryListing } from '../../wallapop.js';
-import { redFlag, damageIn, negotiationCue, CONDITION_FACTOR, dealScore, round5 } from '../valuation.js';
+import { redFlag, damageIn, negotiationCue, CONDITION_FACTOR, dealScore, round5, notTheDevice } from '../valuation.js';
 import { priceDeal } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
 import { valueListing, reclassify } from '../listings.js';
@@ -39,7 +39,7 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
   if (logistics.mode === 'unreachable') return reject(ctx, owner, listing, `${logistics.km ?? '?'} km away and the seller doesn't ship`);
 
   let ratio = repair ? 1 : asking / value.market;
-  if (ratio < SCAM_RATIO) risks.push(`only ${Math.round(ratio * 100)}% of the usual price (~€${value.market}) — could be a scam or a hidden fault`);
+  if (ratio < SCAM_RATIO) risks.push(`only ${Math.round(ratio * 100)}% of the usual price (~€${value.market}) — could be a different product, a scam or a hidden fault`);
 
   const ageDays = listing.listed_at ? (Date.now() - new Date(listing.listed_at).getTime()) / 86400000 : 0;
   if (!repair && ageDays > STALE_DAYS && ratio < 0.8) {
@@ -164,6 +164,7 @@ export const appraiser = {
       if (listing.condition !== 'working') continue; // re-read as broken: the Fixer's
       const flag = redFlag(listing.title, listing.description);
       if (flag) { await ctx.rejectListing(owner, listing.id, flag); rejected++; continue; }
+      if (notTheDevice(listing.title, listing.product_type)) { await ctx.rejectListing(owner, listing.id, 'not the device itself (a game, accessory, part, lot or look-alike such as a PlayStation Portal)'); rejected++; continue; }
       if (!listing.model) { await ctx.rejectListing(owner, listing.id, 'model not clear from the title'); rejected++; continue; }
       const value = await valueListing(ctx, owner, listing);
       if (!value) { await ctx.rejectListing(owner, listing.id, 'too few comparable listings to price it'); rejected++; continue; }

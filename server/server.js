@@ -5,7 +5,7 @@ import pLimit from 'p-limit';
 import { createClient } from '@supabase/supabase-js';
 import { scrapeWallapop, fetchWallapopItemPage, isWallapopItemUrl } from './wallapop.js';
 import { createCompusam, startCompusam } from './compusam/index.js';
-import { answerDecision, dealAction, changeOffer, companyBySendKey, sendQueue, reportSend } from './compusam/actions.js';
+import { answerDecision, dealAction, changeOffer, companyBySendKey, sendQueue, reportSend, unqueueDecision } from './compusam/actions.js';
 import { ingestInbox, takeOverChat, setOwnReply, extensionHello } from './compusam/inbox.js';
 
 const app = express();
@@ -252,6 +252,13 @@ app.post('/api/compusam/ext/hello', extAuth, async (req, res) => {
 app.post('/api/compusam/ext/inbox', extAuth, async (req, res) => {
   try { res.json(await ingestInbox(compusam, req.company, req.body || {})); }
   catch (e) { console.error('inbox sync failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// "Back to desk": take a queued message out of the send queue
+app.post('/api/compusam/decisions/:id/unqueue', auth, async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
+  try { const r = await unqueueDecision(compusam, req.userId, req.params.id); res.status(r.ok ? 200 : 400).json(r); }
+  catch (e) { console.error('unqueue failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
 });
 
 // "I'll handle this chat myself": the team stops answering it

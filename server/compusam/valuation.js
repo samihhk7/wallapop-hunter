@@ -17,7 +17,7 @@ export function productTypeOf(text) {
   if (/airpods/.test(t)) return 'airpods';
   if (/steam\s*deck/.test(t)) return 'steamdeck';
   if (/switch/.test(t) && /nintendo|oled|lite/.test(t)) return 'switch';
-  if (word('ps5|playstation\\s*5').test(t)) return 'ps5';
+  if (word('ps5|play\\s*station\\s*5').test(t)) return 'ps5';
   if (/thinkpad/.test(t)) return 'thinkpad';
   return 'generic';
 }
@@ -33,15 +33,66 @@ function storageOf(t) {
 // "PS3 y PS4" bundle found by the "ps5" search was valued as a PS5.
 const MENTIONS = {
   iphone: /iphone/, macbook: /macbook/, ipad: /ipad/, airpods: /airpods/,
-  switch: /switch/, ps5: /ps5|playstation\s*5/, steamdeck: /steam\s*deck/, thinkpad: /thinkpad/,
+  switch: /switch/, ps5: /ps5|play\s*station\s*5/, steamdeck: /steam\s*deck/, thinkpad: /thinkpad/,
 };
 
+// ─── Is it the device itself, or something FOR it? ───────────
+// Device listings name the device first ("PS5 Slim 1TB") or after a few harmless
+// words ("Consola", "Sony", "Vendo", "Nueva"). Anything else in front means the
+// device is only what the item is for: "PlayStation Portal ps5" (a €200 remote
+// player, valued as a €665 console), "Logitech G29 PS5", "GTA 6 ps5",
+// "Pantalla iPhone 13", "Apple Pencil 2 iPad".
+const ACCENTS = new RegExp('[\\u0300-\\u036f]', 'g'); // combining marks left by NFD
+const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(ACCENTS, '').replace(/\s+/g, ' ');
+const LEAD_WORDS = new Set((
+  'consola videoconsola sony nintendo apple valve lenovo movil telefono smartphone portatil ordenador laptop tablet ' +
+  'vendo vende venta se mi la el una un de en nuevo nueva nuevos nuevas precintado precintada a estrenar new sealed ' +
+  'oferta ofertas chollo ganga liquidacion urge urgente vender como perfecto perfecta impecable buen buena estado ' +
+  'original reacondicionado reacondicionada seminuevo seminueva edicion pack completo completa regalo ' +
+  'garantia disponible solo hoy oportunidad ocasion unico unica entrega persona sin abrir uso sellado sellada impoluto impoluta ultrabook ' +
+  // a broken device listed damage-first ("Pantalla rota iPhone 12", "Para piezas MacBook")
+  'roto rota rotos rotas averiado averiada estropeado estropeada para piezas no enciende funciona'
+).split(' '));
+// Look-alikes named right AFTER the device ("PS5 Portal", "iPad Pro Magic Keyboard").
+// Not when it's clearly a bundle ("PS5 + DualSense") or the device is described first ("PS5 825GB mando").
+const AFTER = {
+  ps5: /portal|portable|remote\s*player|vr\s*2|psvr|dualsense|pulse|volante|mando|cascos|auriculares|juegos?|videojuegos?|camara/,
+  ipad: /magic\s*keyboard|smart\s*keyboard|keyboard|teclado|pencil|folio|funda|carcasa/,
+  switch: /pro\s*controller|mando|joy-?cons?|amiibo|juegos?|videojuegos?|dock|funda|estuche|cartucho/,
+  steamdeck: /dock|funda|estuche/,
+};
+const BUNDLE = /[+&,]|\b(con|y|sin|pack|bundle|incluye|incluido|mas|regalo|with|and)\b/;
+const DESCRIBED = {
+  ps5: /\d+\s*(gb|tb)|consola|\bfat\b|slim|digital|\bpro\b|edicion|estandar|standard|lector|disco|chasis/,
+  ipad: /\d+\s*gb|wi-?fi|cellular|lte|[45]g\b|generacion|\bgen\b/,
+  switch: /oled|lite|v2|consola|\d+\s*gb/,
+  steamdeck: /\d+\s*(gb|tb)|oled|lcd/,
+};
+export function notTheDevice(title, type) {
+  const at = MENTIONS[type];
+  if (!at) return false;
+  const t = fold(title);
+  const m = at.exec(t);
+  if (!m) return false;
+  const lead = t.slice(0, m.index)
+    .replace(/\b(pantalla|cristal|tapa|trasera)\s+(rot[oa]|rajad[oa]|partid[oa])\b/g, 'rota')
+    .replace(/\b\d+\s*(gb|tb)\b|\b(19|20)\d\d\b/g, ' ')                                // "256GB iPhone 13", "2020 MacBook Pro"
+    .replace(/\+\s*\d*\s*(juegos?|videojuegos?|mandos?|accesorios|extras|fundas?)\b/g, ' '); // "+15 juegos! Nintendo Switch"
+  if (lead.split(/[^a-z0-9]+/).filter(Boolean).some(w => !LEAD_WORDS.has(w))) return true;
+  const rest = t.slice(m.index + m[0].length);
+  const o = AFTER[type]?.exec(rest);
+  if (!o) return false;
+  const between = rest.slice(0, o.index);
+  return !BUNDLE.test(between) && !DESCRIBED[type].test(between);
+}
+
 // model: the coarse group ("iphone 13"); variant: the fine one ("iphone 13 128GB").
-// Either is null when the title doesn't say.
+// Either is null when the title doesn't say, or the listing isn't the device itself.
 export function modelAndVariant(title, type = productTypeOf(title)) {
   const t = (title || '').toLowerCase().replace(/\s+/g, ' ');
   let model = null, variant = null;
   if (MENTIONS[type] && !MENTIONS[type].test(t)) return { model, variant };
+  if (notTheDevice(title, type)) return { model, variant };
 
   switch (type) {
     case 'iphone': {
