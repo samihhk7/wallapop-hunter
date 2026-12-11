@@ -31,6 +31,12 @@ Lets the CompuSam team run your Wallapop inbox from this Chrome:
    and new offers go out by themselves (HQ › Settings › Autopilot).
 
 Keep Chrome open and logged in to Wallapop, on a computer that doesn't sleep.
+Wallapop's login pass lasts only about 5 minutes, and Wallapop's own page gets a
+new one each time it loads. So the extension keeps one **pinned Wallapop tab**
+and reloads it when the pass is about to run out (never while you're looking at
+it). Leave that tab open; if you close it, the extension opens a new one. If it
+still can't get in (you're logged out), it tries again every half hour or when
+you press Run now, and HQ + Telegram tell you once.
 The AI replies need `ANTHROPIC_API_KEY` on the Railway server; without it,
 every new message comes to you on Telegram instead.
 

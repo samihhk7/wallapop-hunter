@@ -14,12 +14,17 @@
 
 const API = 'https://wallapop-hunter-api-production.up.railway.app';
 const INBOX_URL = 'https://api.wallapop.com/bff/messaging/inbox?page_size=30&max_messages=15';
+const CHAT_URL = 'https://es.wallapop.com/app/chat';
 const MIN_GAP_MS = 60_000;        // at least a minute between two messages
 const PAGE_TIMEOUT_MS = 45_000;
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const s = await chrome.storage.local.get(['dryRun', 'enabled']);
-  await chrome.storage.local.set({ dryRun: s.dryRun ?? true, enabled: s.enabled ?? false, busy: false });
+  const s = await chrome.storage.local.get(['dryRun', 'enabled', 'lastStatus']);
+  // 1.2.0 switched itself off when Wallapop's 5-minute login pass ran out; that's
+  // handled now, so undo that one kind of stop (any other stop stays as it is).
+  const loginStop = /^Stopped: (your Wallapop session expired|not logged in to Wallapop)/.test(s.lastStatus || '');
+  await chrome.storage.local.set({ dryRun: s.dryRun ?? true, enabled: loginStop || (s.enabled ?? false), busy: false, inboxError: null });
+  if (loginStop) await log('Updated: Wallapop logins are renewed automatically now. Auto-send is back on.');
   chrome.alarms.create('tick', { periodInMinutes: 1 });
 });
 chrome.runtime.onStartup.addListener(() => {
@@ -48,34 +53,78 @@ async function api(path, key, init = {}) {
   return json;
 }
 
-const blockedError = (message) => Object.assign(new Error(message), { blocked: true });
-
 // ─── 1. Inbox ────────────────────────────────────────────────
-async function readInbox() {
-  const cookie = await chrome.cookies.get({ url: 'https://es.wallapop.com', name: 'accessToken' });
-  if (!cookie?.value) throw blockedError('not logged in to Wallapop in this Chrome');
-  let r;
+// Wallapop's login pass (the accessToken cookie) only lasts about 5 minutes, and
+// Wallapop's own page gets a new one each time it loads. So the extension keeps
+// one pinned Wallapop tab and reloads it when the pass is about to run out:
+// the same as you opening Wallapop, nothing more.
+async function readPass() {
+  const c = await chrome.cookies.get({ url: 'https://es.wallapop.com', name: 'accessToken' });
+  return c?.value ? decodeURIComponent(c.value) : null;
+}
+
+function minutesLeft(pass) {
   try {
-    r = await fetch(INBOX_URL, { headers: { Authorization: `Bearer ${decodeURIComponent(cookie.value)}` } });
+    const p = JSON.parse(atob(pass.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof p.exp === 'number' ? (p.exp * 1000 - Date.now()) / 60_000 : Infinity;
   } catch {
-    return readInboxInTab();
+    return Infinity; // can't tell: just try it
   }
-  if (r.status === 401) throw blockedError('your Wallapop session expired: open Wallapop in Chrome and log in');
-  if (!r.ok) return readInboxInTab();
-  return r.json();
+}
+
+const good = (pass) => !!pass && minutesLeft(pass) > 1;
+
+async function renewPass() {
+  const { passTabId, renewWaitUntil = 0 } = await chrome.storage.local.get(['passTabId', 'renewWaitUntil']);
+  if (Date.now() < renewWaitUntil) return;
+  let tab = passTabId ? await chrome.tabs.get(passTabId).catch(() => null) : null;
+  // You took that tab somewhere else: leave it to you and open a new one
+  if (tab && !tab.url?.startsWith('https://es.wallapop.com/')) tab = null;
+  // After a Chrome restart the pinned tab comes back with a new id: adopt it
+  if (!tab) [tab] = await chrome.tabs.query({ pinned: true, url: 'https://es.wallapop.com/*' });
+  if (tab && tab.id !== passTabId) await chrome.storage.local.set({ passTabId: tab.id });
+  // You're using it right now: its page keeps the pass fresh, don't reload under you
+  if (tab?.active) return;
+  try {
+    if (tab) {
+      const loaded = waitForLoad(tab.id);
+      await chrome.tabs.reload(tab.id);
+      await loaded;
+    } else {
+      tab = await chrome.tabs.create({ url: CHAT_URL, active: false, pinned: true });
+      await chrome.storage.local.set({ passTabId: tab.id });
+      await waitForLoad(tab.id);
+    }
+    // The page asks Wallapop for the new pass as it starts up
+    for (let i = 0; i < 10 && !good(await readPass()); i++) await new Promise(r => setTimeout(r, 1000));
+  } catch { /* checked below */ }
+  // Still no pass (logged out?): don't reload every minute, try again in half an hour
+  if (!good(await readPass())) await chrome.storage.local.set({ renewWaitUntil: Date.now() + 30 * 60_000 });
+}
+
+async function readInbox() {
+  let pass = await readPass();
+  if (!good(pass)) { await renewPass(); pass = await readPass(); }
+  if (pass && minutesLeft(pass) > 0) {
+    let r = null;
+    try { r = await fetch(INBOX_URL, { headers: { Authorization: `Bearer ${pass}` } }); } catch { /* try the tab */ }
+    if (r?.ok) return r.json();
+  }
+  return readInboxInTab();
 }
 
 // Fallback: ask from inside an open Wallapop tab, exactly as the web app does
 async function readInboxInTab() {
   const [tab] = await chrome.tabs.query({ url: 'https://es.wallapop.com/*' });
-  if (!tab) throw new Error('couldn\'t read the inbox; keep a Wallapop tab open');
+  if (!tab) throw new Error('Wallapop didn\'t let it in: check you\'re logged in to Wallapop in this Chrome');
   const [{ result }] = await chrome.scripting.executeScript({
     target: { tabId: tab.id }, world: 'MAIN', args: [INBOX_URL],
     func: async (url) => {
       const c = document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith('accessToken='));
-      if (!c) return { error: 'not logged in' };
+      const loggedOut = 'Wallapop says you\'re logged out: log in to Wallapop in this Chrome';
+      if (!c) return { error: loggedOut };
       const r = await fetch(url, { headers: { Authorization: 'Bearer ' + decodeURIComponent(c.slice('accessToken='.length)) } });
-      return r.ok ? { data: await r.json() } : { error: `HTTP ${r.status}` };
+      return r.ok ? { data: await r.json() } : { error: r.status === 401 ? loggedOut : `Wallapop answered HTTP ${r.status}` };
     },
   });
   if (!result?.data) throw new Error(result?.error || 'no answer from the Wallapop tab');
@@ -109,33 +158,31 @@ async function syncInbox(key) {
 
 // ─── The minute tick ─────────────────────────────────────────
 async function tick(manual = false) {
-  const s = await chrome.storage.local.get(['key', 'enabled', 'dryRun', 'busy', 'lastSentAt', 'busySince']);
+  const s = await chrome.storage.local.get(['key', 'enabled', 'dryRun', 'busy', 'lastSentAt', 'busySince', 'inboxError']);
   if (!s.key) return log('Paste your CompuSam key in the extension first.');
   if (!s.enabled && !manual) return;
   // A run that crashed mid-way shouldn't block forever
   if (s.busy && Date.now() - (s.busySince || 0) < 3 * 60_000) return;
-  await chrome.storage.local.set({ busy: true, busySince: Date.now() });
+  await chrome.storage.local.set({ busy: true, busySince: Date.now(), ...(manual ? { renewWaitUntil: 0 } : {}) });
   try {
-    let inboxError = null, blocked = false;
+    // A problem reading the inbox doesn't switch the extension off: it tries again
+    // next minute, and CompuSam tells you once (HQ + Telegram) until it's fixed.
+    let inboxError = null;
     try {
       const n = await syncInbox(s.key);
       if (n && manual) await log(`Inbox: handed ${n} updated chat${n === 1 ? '' : 's'} to the team.`);
     } catch (e) {
       inboxError = e.message;
-      blocked = !!e.blocked;
-      await chrome.storage.local.set({ inboxError: e.message });
     }
+    await chrome.storage.local.set({ inboxError });
     // Check in, so HQ and Telegram know the extension is running (and about any problem)
     try {
-      await api('/api/compusam/ext/hello', s.key, { method: 'POST', body: JSON.stringify({ mode: s.dryRun !== false ? 'dry' : 'live', inbox: inboxError, paused: blocked, version: chrome.runtime.getManifest().version }) });
+      await api('/api/compusam/ext/hello', s.key, { method: 'POST', body: JSON.stringify({ mode: s.dryRun !== false ? 'dry' : 'live', inbox: inboxError, paused: false, version: chrome.runtime.getManifest().version }) });
     } catch (e) {
       return log(`Can't reach CompuSam: ${e.message}`);
     }
-    if (blocked) {
-      await chrome.storage.local.set({ enabled: false });
-      return log(`Stopped: ${inboxError}.`);
-    }
-    if (inboxError) await log(`Couldn't read your inbox: ${inboxError}`);
+    if (inboxError && (manual || inboxError !== s.inboxError)) await log(`Couldn't read your inbox (trying again every minute): ${inboxError}`);
+    else if (!inboxError && s.inboxError) await log('Reading your inbox again.');
     if (!manual && Date.now() - (s.lastSentAt || 0) < MIN_GAP_MS) return;
     return await sendNext(s, manual);
   } finally {

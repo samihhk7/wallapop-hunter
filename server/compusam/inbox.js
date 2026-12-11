@@ -188,7 +188,7 @@ export async function extensionHello(ctx, company, body = {}) {
   if (err !== prev) {
     lastExtError.set(owner, err);
     if (err) {
-      const text = `⚠ The Chrome extension can't read your Wallapop inbox: ${err}.${body.paused ? ' It has paused itself: log in to Wallapop in that Chrome, then switch Auto-send back on.' : ''}`;
+      const text = `⚠ The Chrome extension can't read your Wallapop inbox: ${err}.${body.paused ? ' It has paused itself: log in to Wallapop in that Chrome, then switch Auto-send back on.' : ' It tries again every minute, and you\'ll see here when it\'s back.'}`;
       await ctx.log(owner, 'inbox', text);
       await ctx.telegram?.send(company, text.replace(/&/g, '&amp;').replace(/</g, '&lt;')).catch(() => {});
     } else if (prev) {
