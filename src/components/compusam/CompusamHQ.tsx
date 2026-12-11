@@ -170,7 +170,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
           <div className="ml-auto flex flex-wrap items-center gap-3 text-sm text-inksoft">
             <span className="flex items-center gap-1.5">
               <span aria-hidden="true" className={`w-2 h-2 rounded-full ${alive ? 'bg-green-400' : 'bg-amber-400'}`} />
-              {alive ? `${onShift} of 7 on shift · 24/7` : 'Team not reporting'}
+              {alive ? `${onShift} of ${AGENT_NAMES.length} on shift · 24/7` : 'Team not reporting'}
             </span>
             <span>{company?.telegram_chat_id ? 'Telegram linked' : 'Telegram not linked'}</span>
             <button type="button" onClick={refresh} aria-label="Refresh" className="p-2 rounded-lg hover:bg-line/50"><RefreshCw size={14} /></button>
