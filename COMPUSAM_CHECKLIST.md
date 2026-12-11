@@ -80,5 +80,8 @@ Legend: `[x]` done · `[ ]` to do · **(you)** = needs you (an account, a sign-i
 - [ ] Check Fixer's part prices against your supplier (`server/compusam/repairs.js`) **(you)**
 - [ ] Claude reads descriptions and photos (battery health, scratches, iCloud hints) and writes the messages — needs an Anthropic API key **(you)**
 - [x] Auto-send Chrome extension (`extension/`): sends the messages you mark Auto-send from your own Chrome, one at a time, dry-run first; no stealth or CAPTCHA tricks — it stops instead. Migration `2026-12-compusam-autosend.sql` run
+- [x] Inbox employee: the extension reads your Wallapop inbox; the team answers sellers (≤ walk-away) and buyers (≥ your floor), follows up twice on silent sellers and once on quiet buyers, and sends you on Telegram only what needs you (scheduling, unanswerable questions, anything odd). AI replies via Claude; numbers checked in code. Migration `2026-12-compusam-inbox.sql` run
+- [x] Offer autopilot: up to 30 new offers a day go out by themselves while the extension is live; ⚠ risk-flagged ones still come to you. Replies and follow-ups unlimited
+- [ ] Add `ANTHROPIC_API_KEY` in Railway › Variables (without it, every new chat message comes to you instead) **(you)**
 - [ ] Install the extension and do a dry run (`extension/README.md`) **(you)**
 - [ ] Ledger learns real part costs and real sale times from closed deals

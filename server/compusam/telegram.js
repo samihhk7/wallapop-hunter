@@ -7,11 +7,12 @@
 // Link it once from HQ › Settings: send the bot  /start <your code>.
 // Only the linked chat can act; everything else is ignored.
 import { answerDecision, dealAction, changeOffer } from './actions.js';
+import { takeOverChat, setOwnReply } from './inbox.js';
 import { ledgerSnapshot, summaryText } from './agents/ledger.js';
 import { shortName } from './negotiation.js';
 import { must } from './context.js';
 
-const AGENTS = ['scout', 'appraiser', 'fixer', 'closer', 'dispatch', 'lister', 'ledger'];
+const AGENTS = ['scout', 'appraiser', 'fixer', 'closer', 'inbox', 'dispatch', 'lister', 'ledger'];
 const BIG_DEAL = 100; // € net — pings even during quiet hours
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -31,6 +32,8 @@ export function createTelegram(token, { appUrl = '' } = {}) {
 
   // message_id → { ownerId, dealId, action } for "reply with the price" prompts
   const pricePrompts = new Map();
+  // message_id → { ownerId, decisionId } for "write your own reply" prompts
+  const textPrompts = new Map();
   let ctx = null;
   let offset = 0;
   let stopped = false;
@@ -108,7 +111,17 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
     const n = p.numbers || {};
     const head = {
       buy: '🛒 BUY', repair: '🔧 REPAIR', reply: '💬 REPLY', pickup_run: '🚗 PICKUP RUN', ship: '📮 SHIP', list: '🏷 LIST', reprice: '📉 REPRICE',
+      chat: p.side === 'selling' ? '💬 BUYER CHAT' : '💬 SELLER CHAT',
     }[d.kind] || d.kind.toUpperCase();
+    if (d.kind === 'chat') {
+      const lines = [`<b>${head}</b> · ${esc(d.title)}`];
+      if (p.their) lines.push(`They said: <i>“${esc(p.their)}”</i>`);
+      if (p.why) lines.push(`Why you: ${esc(p.why)}`);
+      if (p.message) lines.push(`${p.own_words ? 'Your reply' : 'Suggested reply'}:`, `<code>${esc(p.message)}</code>`);
+      else lines.push('<i>No reply drafted. Write your own, or answer in the app.</i>');
+      if (p.listing?.url) lines.push(`<a href="${esc(p.listing.url)}">Open the chat</a>`);
+      return lines.join('\n');
+    }
     const lines = [`<b>${head}</b> · from ${esc(d.agent[0].toUpperCase() + d.agent.slice(1))}`, `<b>${esc(d.title)}</b>`];
     for (const w of p.warnings || []) lines.push(`<b>${esc(w)}</b>`);
     if (p.custom_offer) lines.push(`✏️ Your own offer: ${euro(p.numbers?.offer)}${p.numbers?.offer > p.numbers?.walk_away ? ` (above the suggested max of ${euro(p.numbers?.walk_away)})` : ''}`);
@@ -135,6 +148,15 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
   // answer buttons say what actually happened — "I sent it", not "approve".
   function decisionButtons(d) {
     const p = d.payload || {};
+    if (d.kind === 'chat') {
+      const rows = [];
+      if (p.listing?.url) rows.push([{ text: '📨 Open the chat in Wallapop', url: p.listing.url }]);
+      if (p.message) rows.push([{ text: '🤖 Send this reply', callback_data: `d:${d.id}:q` }]);
+      rows.push([{ text: '✍️ Write my own reply', callback_data: `w:${d.id}` }]);
+      rows.push([{ text: p.message ? '✅ I replied myself' : '✅ Done', callback_data: `d:${d.id}:a` }, { text: '⏭ No reply', callback_data: `d:${d.id}:s` }]);
+      rows.push([{ text: '🙋 I’ll handle this chat from now on', callback_data: `m:${d.id}` }]);
+      return rows;
+    }
     const yes = {
       buy: `✅ I sent it (${euro(p.numbers?.offer)})`, repair: `✅ I sent it (${euro(p.numbers?.offer)})`, reply: '✅ I sent it',
       pickup_run: '✅ Book the run', ship: '✅ I asked for shipping', list: '✅ I’ve listed it', reprice: `✅ Dropped to ${euro(p.to)}`,
@@ -201,6 +223,16 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
       pricePrompts.set(m.message_id, { ownerId: company.owner_id, decisionId: id, action: 'offer', chatId, at: Date.now() });
       return ack();
     }
+    if (kind === 'w') {
+      const m = await api('sendMessage', { chat_id: chatId, text: 'Type the reply exactly as it should be sent (max 300 characters). I’ll send it from your Chrome.', reply_markup: { force_reply: true, input_field_placeholder: 'Hola! …' } });
+      textPrompts.set(m.message_id, { ownerId: company.owner_id, decisionId: id, chatId, at: Date.now() });
+      return ack();
+    }
+    if (kind === 'm') {
+      const r = await takeOverChat(ctx, company.owner_id, id);
+      if (r.ok) await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: '🙋 Yours now', callback_data: 'noop' }]] } }).catch(() => {});
+      return ack(r.ok ? 'The team won’t answer this chat any more' : r.error);
+    }
     if (kind === 'p') {
       const question = { counter: 'What price did they ask for?', bought: 'How much did you pay?', sold: 'What did it sell for?' }[what] || 'Price?';
       const m = await api('sendMessage', { chat_id: chatId, text: `${question} Reply with the amount in €.`, reply_markup: { force_reply: true, input_field_placeholder: 'e.g. 150' } });
@@ -226,6 +258,16 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
 
     const company = await companyForChat(chatId);
     if (!company) return api('sendMessage', { chat_id: chatId, text: 'Send /start <code> with the code from CompuSam HQ › Settings.' });
+
+    // Your own words for a chat
+    const own = m.reply_to_message && textPrompts.get(m.reply_to_message.message_id);
+    if (own && text && !text.startsWith('/')) {
+      textPrompts.delete(m.reply_to_message.message_id);
+      const r = await setOwnReply(ctx, own.ownerId, own.decisionId, text);
+      if (!r.ok) return api('sendMessage', { chat_id: chatId, text: `Couldn’t use that: ${r.error}` });
+      const s = await answerDecision(ctx, own.ownerId, own.decisionId, 'autosend');
+      return api('sendMessage', { chat_id: chatId, text: s.ok ? '🤖 Queued: your Chrome will send it.' : `Saved, but couldn’t queue it: ${s.error}` });
+    }
 
     // Price replies
     const prompt = m.reply_to_message ? pricePrompts.get(m.reply_to_message.message_id)
@@ -283,6 +325,7 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
         }
         // Forget unanswered price prompts after a day
         for (const [k, v] of pricePrompts) if (Date.now() - v.at > 86400000) pricePrompts.delete(k);
+        for (const [k, v] of textPrompts) if (Date.now() - v.at > 86400000) textPrompts.delete(k);
       } catch (e) {
         console.error('[telegram] poll:', e.message);
         await new Promise(r => setTimeout(r, 5000));

@@ -6,6 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { scrapeWallapop, fetchWallapopItemPage, isWallapopItemUrl } from './wallapop.js';
 import { createCompusam, startCompusam } from './compusam/index.js';
 import { answerDecision, dealAction, changeOffer, companyBySendKey, sendQueue, reportSend } from './compusam/actions.js';
+import { ingestInbox, takeOverChat, setOwnReply } from './compusam/inbox.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -231,7 +232,7 @@ const extAuth = async (req, res, next) => {
 };
 
 app.get('/api/compusam/ext/queue', extAuth, async (req, res) => {
-  try { res.json({ ok: true, ...(await sendQueue(compusam, req.company)) }); }
+  try { res.json({ ok: true, ...(await sendQueue(compusam, req.company, req.get('X-CompuSam-Mode'))) }); }
   catch (e) { console.error('send queue failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
 });
 
@@ -239,6 +240,30 @@ app.post('/api/compusam/ext/result/:id', extAuth, async (req, res) => {
   if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
   try { res.json(await reportSend(compusam, req.company, req.params.id, req.body || {})); }
   catch (e) { console.error('send report failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// The extension hands over new messages from your Wallapop inbox
+app.post('/api/compusam/ext/inbox', extAuth, async (req, res) => {
+  try { res.json(await ingestInbox(compusam, req.company, req.body || {})); }
+  catch (e) { console.error('inbox sync failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// "I'll handle this chat myself": the team stops answering it
+app.post('/api/compusam/decisions/:id/takeover', auth, async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
+  try { const r = await takeOverChat(compusam, req.userId, req.params.id); res.status(r.ok ? 200 : 400).json(r); }
+  catch (e) { console.error('take over failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// Your own words on a chat card: replace the draft and send it via the extension
+app.post('/api/compusam/decisions/:id/reply', auth, async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
+  try {
+    const r = await setOwnReply(compusam, req.userId, req.params.id, req.body?.text);
+    if (!r.ok) return res.status(400).json(r);
+    const s = await answerDecision(compusam, req.userId, req.params.id, 'autosend');
+    res.status(s.ok ? 200 : 400).json(s);
+  } catch (e) { console.error('own reply failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
 });
 
 // Your own offer on a card (any amount)

@@ -1,28 +1,38 @@
 # CompuSam Auto-send (Chrome extension)
 
-Sends the Wallapop messages you mark **Auto-send** in CompuSam (Telegram or HQ),
-from your own logged-in Wallapop in this Chrome, one at a time.
+Lets the CompuSam team run your Wallapop inbox from this Chrome:
 
-- Only messages you approved with Auto-send. Nothing else.
-- At least 90 s between messages; never during quiet hours or past your daily
-  message limit (set in HQ › Settings).
+- **Reads your inbox** every minute (your own logged-in Wallapop) and hands new
+  messages to the team. The Inbox employee answers sellers about the team's
+  offers (never above the most you'd pay) and buyers about your listings (never
+  below your floor), follows up when people go quiet, and sends you on Telegram
+  only what it shouldn't decide alone.
+- **Sends the queue**: replies first, then new offers, one message at a time, at
+  least a minute apart. Nothing goes out during quiet hours; new offers stop at
+  your daily limit (HQ › Settings, default 30); replies and follow-ups are
+  unlimited.
 - Stops itself if Wallapop shows a CAPTCHA, a login page or anything unexpected.
-- Starts in **dry run**: opens the seller's chat and fills the message without
-  sending, so you can check it.
+- Starts in **dry run**: opens the chat and fills the message without sending,
+  so you can check it.
 
 ## Install (once)
 1. Chrome → `chrome://extensions` → turn on **Developer mode** (top right).
 2. **Load unpacked** → choose this `extension` folder.
+   (Updating: press the ↻ reload button on the extension's card.)
 3. Click the puzzle icon → pin **CompuSam Auto-send**.
 4. HQ › Settings › Auto-send → **Copy** the key → paste it in the extension → Save.
 
 ## First run
-1. Leave **Dry run** ticked, tick **Auto-send is on**, Save.
-2. On a card, tap **🤖 Auto-send** (Telegram) or **Auto-send** (HQ).
-3. Within a minute a background tab opens the seller's chat with the message
-   filled in. Check it. The card comes back to your desk (nothing was sent).
-4. Happy with it? Untick **Dry run** → Save. From then on Auto-send sends for real.
+1. Leave **Dry run** ticked, tick **Auto-send is on**, Save, then **Run now**.
+2. The popup shows "Inbox read at …". Anything waiting opens in a background
+   tab with the message filled in. Check it; the card comes back to your desk
+   (nothing was sent).
+3. Happy with it? Untick **Dry run** → Save. From then on the team sends for real,
+   and new offers go out by themselves (HQ › Settings › Autopilot).
 
-Keep Chrome open and logged in to Wallapop. Wallapop's rules don't allow
-automated messaging; the extension sends at a normal pace from your account,
-but the account risk is yours.
+Keep Chrome open and logged in to Wallapop, on a computer that doesn't sleep.
+The AI replies need `ANTHROPIC_API_KEY` on the Railway server; without it,
+every new message comes to you on Telegram instead.
+
+Wallapop's rules don't allow automated messaging; the extension works at a
+normal pace from your account, but the account risk is yours.

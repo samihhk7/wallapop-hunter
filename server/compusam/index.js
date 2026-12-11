@@ -12,8 +12,9 @@ import { closer } from './agents/closer.js';
 import { dispatch } from './agents/dispatch.js';
 import { lister } from './agents/lister.js';
 import { ledger } from './agents/ledger.js';
+import { inbox } from './inbox.js';
 
-export const AGENTS = [scout, appraiser, fixer, closer, dispatch, lister, ledger];
+export const AGENTS = [scout, appraiser, fixer, closer, inbox, dispatch, lister, ledger];
 
 // The context is created even when the agents are off, so the HQ desk's buttons
 // (approve, "seller said yes", …) still work through the API.

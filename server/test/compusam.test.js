@@ -230,3 +230,59 @@ test('month profit counts this month’s sales, stock counts the unsold', () => 
   assert.equal(bestProducts([...vault, { id: 'e', description: 'iPhone 13 256GB', status: 'SOLD', profit: 60, date: '01/12/2026' }])[0].model, 'iphone 13');
   assert.equal(averageNet(vault), 62, 'falls back with fewer than 5 sales');
 });
+
+// ─── Inbox ──────────────────────────────────────────────────
+import { chatState, sellingPrices, eurosIn, checkReply, followUpDue, nudgeMessage } from '../compusam/inbox.js';
+
+test('inbox: a chat seen for the first time only picks up recent unanswered messages', () => {
+  const now = Date.parse('2026-12-11T12:00:00Z');
+  const fresh = [{ id: 'a', from_self: true, sent_at: '2026-12-11T09:00:00Z' }, { id: 'b', from_self: false, type: 'text', sent_at: '2026-12-11T10:00:00Z' }];
+  assert.equal(chatState(null, fresh, now).needsReply, true);
+  const old = [{ id: 'b', from_self: false, type: 'text', sent_at: '2026-12-09T10:00:00Z' }];
+  const s = chatState(null, old, now);
+  assert.equal(s.needsReply, false);
+  assert.equal(s.baseline, true);
+  // already answered by us, or already handled → nothing to do
+  assert.equal(chatState({ handled_msg_id: null }, [...fresh, { id: 'c', from_self: true, sent_at: '2026-12-11T11:00:00Z' }], now).needsReply, false);
+  assert.equal(chatState({ handled_msg_id: 'b' }, fresh, now).needsReply, false);
+  // Wallapop's own notices are not messages to answer
+  assert.equal(chatState(null, [{ id: 'n', from_self: false, type: 'delivery_generic', sent_at: '2026-12-11T11:00:00Z' }], now).needsReply, false);
+});
+
+test('inbox: selling floor and "best price"', () => {
+  assert.deepEqual(sellingPrices(100, 0.9), { price: 100, floor: 90, discount: 95 });
+  assert.equal(sellingPrices(100, 0.9, 80).floor, 80);
+  assert.deepEqual(eurosIn('Te lo dejo en 95 €, o 100euros, €105 y 110 pavos. 128 GB'), [95, 100, 105, 110]);
+});
+
+test('inbox: replies outside your price limits go to you', () => {
+  const ok = { action: 'reply', reply: '¿Te vale 180 €?', our_price: 180, outcome: 'none', agreed_price: null };
+  assert.equal(checkReply(ok, { side: 'buying', max: 200 }).action, 'reply');
+  assert.equal(checkReply({ ...ok, reply: 'Te doy 210 €', our_price: 210 }, { side: 'buying', max: 200 }).action, 'needs_you');
+  assert.equal(checkReply({ ...ok, reply: 'Vale, 85 € y es tuyo', our_price: 85, outcome: 'agreed', agreed_price: 85 }, { side: 'selling', floor: 90 }).action, 'needs_you');
+  assert.equal(checkReply({ ...ok, reply: 'Escríbeme al 612345678' }, { side: 'buying', max: 200 }).action, 'needs_you');
+  assert.equal(checkReply({ ...ok, outcome: 'agreed', agreed_price: null }, { side: 'buying', max: 200 }).action, 'needs_you');
+  // repeating their price while declining or countering is fine
+  assert.equal(checkReply({ ...ok, reply: '250 € se me va, lo máximo son 200 €', their_price: 250, our_price: 200 }, { side: 'buying', max: 200 }).action, 'reply');
+  assert.equal(checkReply({ ...ok, reply: '70 € es poco, te lo dejo en 90 €', their_price: 70, our_price: 90 }, { side: 'selling', floor: 90 }).action, 'reply');
+  // …but not agreeing to it
+  assert.equal(checkReply({ ...ok, reply: 'Vale, 250 €', their_price: 250, our_price: 250, outcome: 'agreed', agreed_price: 250 }, { side: 'buying', max: 200 }).action, 'needs_you');
+});
+
+test('inbox: follow-ups at 24 h and 48 h, then give up', () => {
+  const now = Date.parse('2026-12-11T12:00:00Z');
+  const conv = (h, nudges, extra = {}) => ({ mode: 'auto', needs_reply: false, is_mine: false, nudges, last_out_at: new Date(now - h * 3600000).toISOString(), last_in_at: null, ...extra });
+  assert.equal(followUpDue(conv(10, 0), { dealStatus: 'offered', now }), null);
+  assert.equal(followUpDue(conv(25, 0), { dealStatus: 'offered', now }), 'nudge');
+  assert.equal(followUpDue(conv(30, 1), { dealStatus: 'offered', now }), null);
+  assert.equal(followUpDue(conv(49, 1), { dealStatus: 'offered', now }), 'nudge');
+  assert.equal(followUpDue(conv(73, 2), { dealStatus: 'negotiating', now }), 'give_up');
+  assert.equal(followUpDue(conv(49, 1), { dealStatus: 'accepted', now }), null);
+  assert.equal(followUpDue(conv(30, 0, { last_in_at: new Date(now - 3600000).toISOString() }), { dealStatus: 'offered', now }), null);
+  // selling: one nudge, 24–72 h after we wrote, only while the item is for sale
+  const sell = conv(30, 0, { is_mine: true, item_status: 'published', last_in_at: new Date(now - 40 * 3600000).toISOString() });
+  assert.equal(followUpDue(sell, { now }), 'nudge');
+  assert.equal(followUpDue({ ...sell, nudges: 1 }, { now }), null);
+  assert.equal(followUpDue({ ...sell, item_status: 'reserved' }, { now }), null);
+  assert.match(nudgeMessage({ is_mine: false, item_title: 'iPhone 13 128GB' }, { offer_price: 210 }, 0), /210 €/);
+});

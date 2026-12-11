@@ -4,7 +4,7 @@
 import { isAccessoryListing } from '../../wallapop.js';
 import { firstOfferMessage } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
-import { processDecision } from '../actions.js';
+import { processDecision, extensionLive } from '../actions.js';
 import { classify } from '../listings.js';
 import { must } from '../context.js';
 
@@ -22,8 +22,10 @@ const rank = (a) => (Number(a.score) || Number(a.expected_net) || 0) *
   (a.listing?.listed_at && Date.now() - new Date(a.listing.listed_at).getTime() < 3600000 ? 1.25 : 1);
 
 const MAX_PENDING_OFFERS = 8;      // offers waiting on your desk at once
+const MAX_QUEUED_OFFERS = 5;       // autopilot: offers waiting for the extension at once (kept fresh)
+const QUEUE_TTL_HOURS = 3;         // autopilot: an offer the extension hasn't sent by then comes back to your desk
 const OFFER_TTL_HOURS = 24;        // an unanswered offer card expires (the listing has probably moved on)
-const NO_REPLY_DAYS = 3;           // a sent offer with no news is written off
+const NO_REPLY_DAYS = 5;           // a sent offer with no news is written off (the inbox follows up twice before that)
 
 const COMMITTED = ['offered', 'negotiating', 'accepted', 'ready', 'repairing', 'listed'];
 
@@ -65,18 +67,37 @@ export const closer = {
       await ctx.log(owner, 'closer', `Withdrew the offer for “${l.title}” — it isn't the product it was valued as.`);
     }
 
+    // 2c. Autopilot offers the extension never got to (Chrome closed?): back to your desk
+    const stuck = must(await ctx.db.from('compusam_decisions').select('id')
+      .eq('owner_id', owner).eq('status', 'approved').eq('send_status', 'queued').in('kind', ['buy', 'repair'])
+      .lt('decided_at', new Date(now - QUEUE_TTL_HOURS * 3600000).toISOString()), 'load stuck offers') || [];
+    for (const d of stuck) {
+      must(await ctx.db.from('compusam_decisions').update({
+        status: 'pending', send_status: null, decided_at: null, notified: false,
+        expires_at: new Date(now.getTime() + OFFER_TTL_HOURS * 3600000).toISOString(),
+      }).eq('id', d.id).eq('send_status', 'queued'), 'return stuck offer');
+    }
+    if (stuck.length) await ctx.log(owner, 'closer', `${stuck.length} autopilot offer${stuck.length > 1 ? 's' : ''} weren't sent within ${QUEUE_TTL_HOURS} h (is Chrome with the extension running?). Back on your desk.`);
+
     // 3. Sent offers that never got an answer
     const silent = must(await ctx.db.from('compusam_deals').select('id')
       .eq('owner_id', owner).eq('status', 'offered')
       .lt('updated_at', new Date(now - NO_REPLY_DAYS * 86400000).toISOString()), 'load silent') || [];
     for (const d of silent) await ctx.updateDeal(owner, d.id, { status: 'lost', lost_reason: `no reply in ${NO_REPLY_DAYS} days` });
 
-    // 4. New offers, within the limits
+    // 4. New offers, within the limits. Autopilot (extension live): clean offers go
+    // straight to the send queue; ones with a ⚠ risk flag still come to you.
+    const autopilot = company.autopilot_offers && extensionLive(company);
     const pendingOffers = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('status', 'pending').in('kind', ['buy', 'repair']));
-    const madeToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).in('kind', ['buy', 'repair', 'reply']).gte('created_at', ctx.todayStartIso(now)));
-    const room = Math.min(MAX_PENDING_OFFERS - pendingOffers, company.messages_per_day - madeToday);
+    const queuedOffers = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('status', 'approved').eq('send_status', 'queued').in('kind', ['buy', 'repair']));
+    const madeToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).in('kind', ['buy', 'repair']).gte('created_at', ctx.todayStartIso(now)));
+    const room = Math.min(
+      company.messages_per_day - madeToday,
+      autopilot ? MAX_QUEUED_OFFERS - queuedOffers : MAX_PENDING_OFFERS - pendingOffers,
+    );
 
     let proposed = 0;
+    let autoQueued = 0;
     let held = null;
     if (room > 0) {
       // Money CompuSam has committed: offers in flight + what it bought and hasn't
@@ -109,6 +130,9 @@ export const closer = {
           held = `Holding offers: CompuSam has €${Math.round(committed)} tied up (limit €${company.max_stock_value})`;
           break;
         }
+        const warnings = (a.notes || []).filter(n => n.startsWith('⚠'));
+        // Autopilot: a flagged offer needs a free spot on your desk
+        if (autopilot && warnings.length && pendingOffers + (proposed - autoQueued) >= MAX_PENDING_OFFERS) continue;
         const lg = logisticsFor(l, company);
         const kind = a.agent === 'fixer' ? 'repair' : 'buy';
         const deal = must(await ctx.db.from('compusam_deals').insert({
@@ -117,7 +141,7 @@ export const closer = {
         }).select().single(), 'create deal');
         must(await ctx.db.from('compusam_listings').update({ status: 'proposed' }).eq('id', l.id), 'mark proposed');
         const message = firstOfferMessage({ id: l.id, title: l.title, offer: Number(a.offer_price), logistics: lg.mode, city: l.city, kind: kind === 'repair' ? 'repair' : 'flip' });
-        await ctx.decide(owner, {
+        const card = await ctx.decide(owner, {
           kind, agent: a.agent === 'fixer' ? 'fixer' : 'closer', dealId: deal.id,
           title: l.title,
           summary: (a.notes || []).join(' · '),
@@ -127,10 +151,15 @@ export const closer = {
             listing: { url: l.url, title: l.title, price: Number(l.price), image: l.image, city: l.city, listed_at: l.listed_at },
             numbers: { asking: Number(l.price), offer: Number(a.offer_price), walk_away: Number(a.walk_away_price), resale: Number(a.resale_price), costs: Number(a.costs), net: Number(a.expected_net), comparables: a.comparables, market: Number(a.market_price) },
             logistics: lg.mode, km: lg.km, repair: a.repair, confidence: a.confidence,
-            warnings: (a.notes || []).filter(n => n.startsWith('⚠')),
+            warnings,
             message,
           },
         });
+        if (autopilot && !warnings.length) {
+          must(await ctx.db.from('compusam_decisions').update({ status: 'approved', decided_at: new Date().toISOString(), send_status: 'queued', notified: true })
+            .eq('id', card.id), 'queue autopilot offer');
+          autoQueued++;
+        }
         committed += Number(a.offer_price);
         if (l.seller_id) contacted.add(l.seller_id);
         proposed++;
@@ -140,8 +169,9 @@ export const closer = {
     const offeredToday = await ctx.count('compusam_deals', q => q.eq('owner_id', owner).neq('status', 'proposed').gte('updated_at', ctx.todayStartIso(now)));
     const negotiating = await ctx.count('compusam_deals', q => q.eq('owner_id', owner).eq('status', 'negotiating'));
     return {
-      line: proposed ? `Drafted ${proposed} offer${proposed > 1 ? 's' : ''} for your desk` : held ? held : pendingOffers ? `Waiting for your OK on ${pendingOffers} offer${pendingOffers > 1 ? 's' : ''}` : 'Nothing worth an offer right now',
-      stats: { waiting: pendingOffers + proposed, drafted_today: madeToday + proposed, active_today: offeredToday, negotiating },
+      line: autoQueued ? `Sent ${autoQueued} offer${autoQueued > 1 ? 's' : ''} to the auto-send queue${proposed > autoQueued ? `, ${proposed - autoQueued} flagged for you` : ''}`
+        : proposed ? `Drafted ${proposed} offer${proposed > 1 ? 's' : ''} for your desk` : held ? held : pendingOffers ? `Waiting for your OK on ${pendingOffers} offer${pendingOffers > 1 ? 's' : ''}` : 'Nothing worth an offer right now',
+      stats: { waiting: pendingOffers + proposed - autoQueued, drafted_today: madeToday + proposed, active_today: offeredToday, negotiating, queued: queuedOffers + autoQueued },
     };
   },
 };

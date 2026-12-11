@@ -7,7 +7,7 @@ import { reportDbError } from './db';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
-export const AGENT_NAMES = ['scout', 'appraiser', 'fixer', 'closer', 'dispatch', 'lister', 'ledger'] as const;
+export const AGENT_NAMES = ['scout', 'appraiser', 'fixer', 'closer', 'inbox', 'dispatch', 'lister', 'ledger'] as const;
 export type AgentName = typeof AGENT_NAMES[number];
 
 export interface Company {
@@ -31,6 +31,11 @@ export interface Company {
   telegram_chat_id: string | null;
   telegram_link_code: string;
   send_key?: string | null;
+  autopilot_offers?: boolean;     // offers go out by themselves (risk-flagged ones still come to you)
+  inbox_autopilot?: boolean;      // the team answers your Wallapop chats
+  sell_floor_pct?: number;        // selling: lowest price as a share of the listed price
+  ext_seen_at?: string | null;    // the Chrome extension last checked in
+  ext_live?: boolean;             // …sending for real (not dry run)
 }
 
 export interface Numbers { asking?: number; offer?: number; walk_away?: number; resale?: number; costs?: number; net?: number; comparables?: number; market?: number }
@@ -61,11 +66,17 @@ export interface DecisionPayload {
   expected_net?: number;
   warnings?: string[];
   custom_offer?: boolean;
+  // chat cards
+  conv_hash?: string;
+  side?: 'buying' | 'selling';
+  their?: string | null;
+  why?: string | null;
+  own_words?: boolean;
 }
 
 export interface Decision {
   id: string;
-  kind: 'buy' | 'repair' | 'reply' | 'pickup_run' | 'ship' | 'list' | 'reprice';
+  kind: 'buy' | 'repair' | 'reply' | 'pickup_run' | 'ship' | 'list' | 'reprice' | 'chat';
   agent: string;
   deal_id: string | null;
   title: string;
@@ -178,6 +189,10 @@ async function callApi(path: string, body: unknown): Promise<{ ok: boolean; erro
 
 export const answerDecision = (id: string, answer: 'approve' | 'skip' | 'autosend') =>
   callApi(`/api/compusam/decisions/${id}`, { answer });
+
+// Chat cards: "I'll handle this chat" (the team stops answering it), or your own words
+export const takeOverChat = (id: string) => callApi(`/api/compusam/decisions/${id}/takeover`, {});
+export const sendOwnReply = (id: string, text: string) => callApi(`/api/compusam/decisions/${id}/reply`, { text });
 
 // Your own offer on a card — any amount, lower or higher than suggested
 export const changeOffer = (id: string, price: number) =>

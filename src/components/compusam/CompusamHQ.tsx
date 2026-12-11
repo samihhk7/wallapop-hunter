@@ -4,10 +4,10 @@
 // so you press send from your own profile.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, Check, Copy, ExternalLink, Pause, Play, RefreshCw, SkipForward, Trash2, Plus, Archive, Send, Pencil, Bot,
+  ArrowLeft, Check, Copy, ExternalLink, Pause, Play, RefreshCw, SkipForward, Trash2, Plus, Archive, Send, Pencil, Bot, Hand, MessageSquare,
 } from 'lucide-react';
 import {
-  loadHQ, answerDecision, dealAction, changeOffer, updateCompany, addSearch, updateSearch, deleteSearch,
+  loadHQ, answerDecision, dealAction, changeOffer, updateCompany, addSearch, updateSearch, deleteSearch, takeOverChat, sendOwnReply,
   AGENT_NAMES, type HQData, type Decision, type Deal, type AgentStatus, type Company, type Search,
 } from '../../lib/compusam';
 
@@ -15,18 +15,20 @@ const AGENTS: Record<string, { role: string; color: string; job: string; stats: 
   scout:     { role: 'Searcher', color: '#8b7cf6', job: 'Runs your saved searches newest-first, around the clock, so good deals are seen minutes after they go up.', stats: [['new_today', 'new today'], ['searches', 'searches']] },
   appraiser: { role: 'Scanner', color: '#5eb3f6', job: 'Values each listing against the same model, storage and condition — reserved ones count as real demand — and keeps the ones that clear your floor.', stats: [['appraised_today', 'valued today'], ['worth_it_today', 'worth it']] },
   fixer:     { role: 'Repair hunter', color: '#f5b14c', job: 'Broken listings with an easy fix and a known part price. No board work, no locked devices.', stats: [['broken_today', 'broken seen'], ['easy_repairs_today', 'easy repairs']] },
-  closer:    { role: 'Negotiator', color: '#4ade80', job: 'Writes offers and replies in Spanish, never above the walk-away price. You send them.', stats: [['waiting', 'on your desk'], ['negotiating', 'negotiating']] },
+  closer:    { role: 'Negotiator', color: '#4ade80', job: 'Writes offers in Spanish, never above the walk-away price. On autopilot they go out by themselves, up to your daily limit; risk-flagged ones come to you.', stats: [['queued', 'queued to send'], ['negotiating', 'negotiating']] },
+  inbox:     { role: 'Chat manager', color: '#facc15', job: 'Runs your Wallapop inbox: answers sellers and buyers within your price limits, follows up when they go quiet, and sends you only what needs you.', stats: [['replied_today', 'replies today'], ['needs_you', 'need you']] },
   dispatch:  { role: 'Logistics', color: '#2dd4bf', job: 'Groups pickups near each other in Madrid into one run, or tells you to buy with shipping instead.', stats: [['waiting', 'to group'], ['to_ship', 'to ship']] },
   lister:    { role: 'Seller', color: '#f472b6', job: 'Files what you buy in the Vault, writes the resale listing, and suggests a price drop when stock sits.', stats: [['listed', 'listed'], ['preparing', 'preparing']] },
   ledger:    { role: 'CFO', color: '#cbd5e1', job: 'Profit against the goal, money tied up in stock, best earners. Morning summary at 07:30.', stats: [['profit', '€ this month'], ['pace', '€ pace']] },
 };
 
 const KIND_LABEL: Record<Decision['kind'], string> = {
-  buy: 'Buy', repair: 'Repair', reply: 'Reply', pickup_run: 'Pickup run', ship: 'Ship', list: 'List', reprice: 'Reprice',
+  buy: 'Buy', repair: 'Repair', reply: 'Reply', pickup_run: 'Pickup run', ship: 'Ship', list: 'List', reprice: 'Reprice', chat: 'Chat',
 };
 const KIND_COLOR: Record<Decision['kind'], string> = {
-  buy: '#8b7cf6', repair: '#f5b14c', reply: '#4ade80', pickup_run: '#2dd4bf', ship: '#2dd4bf', list: '#f472b6', reprice: '#f472b6',
+  buy: '#8b7cf6', repair: '#f5b14c', reply: '#4ade80', pickup_run: '#2dd4bf', ship: '#2dd4bf', list: '#f472b6', reprice: '#f472b6', chat: '#facc15',
 };
+type Answer = 'approve' | 'skip' | 'autosend' | 'takeover' | 'own';
 
 const euro = (n: number | null | undefined) => (n == null || Number.isNaN(Number(n)) ? '—' : `€${Math.round(Number(n)).toLocaleString('es-ES')}`);
 const ago = (iso: string | null) => {
@@ -75,7 +77,24 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
     try { await navigator.clipboard.writeText(text); setToast('Copied — paste it in the Wallapop chat'); } catch { setToast('Could not copy — select the text instead'); }
   };
 
-  const answer = async (d: Decision, a: 'approve' | 'skip' | 'autosend') => {
+  const answer = async (d: Decision, a: Answer) => {
+    if (a === 'takeover' || a === 'own') {
+      let text = '';
+      if (a === 'own') {
+        const raw = window.prompt('Your reply, exactly as it should be sent (max 300 characters):', d.payload.message ?? '');
+        if (raw == null || !raw.trim()) return;
+        text = raw.trim();
+      }
+      setBusy(d.id);
+      const r = a === 'own' ? await sendOwnReply(d.id, text) : await takeOverChat(d.id);
+      setBusy(null);
+      if (r.ok) {
+        setData(prev => prev ? { ...prev, decisions: prev.decisions.filter(x => x.id !== d.id) } : prev);
+        setToast(a === 'own' ? 'Queued — your Chrome extension will send it' : 'The team won’t answer this chat any more');
+      }
+      refresh();
+      return;
+    }
     setBusy(d.id);
     // Phase 1: you send messages from your own profile
     if (a === 'approve' && d.payload.message && ['buy', 'repair', 'reply', 'ship'].includes(d.kind)) {
@@ -218,7 +237,7 @@ function GoalBar({ goal, profit, ledger, alive }: { goal: number; profit: number
 }
 
 // ─── Desk ───────────────────────────────────────────────────
-function Desk({ data, busy, onAnswer, onCopy, onOwnOffer }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: 'approve' | 'skip' | 'autosend') => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
+function Desk({ data, busy, onAnswer, onCopy, onOwnOffer }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: Answer) => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
   return (
     <section className="flex flex-wrap gap-5 items-start">
       <div className="flex-[999_1_560px] min-w-0 flex flex-col gap-3">
@@ -274,12 +293,12 @@ function MessageBox({ label, text, onCopy }: { label: string; text?: string; onC
   );
 }
 
-function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; busy: boolean; onAnswer: (d: Decision, a: 'approve' | 'skip' | 'autosend') => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
+function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; busy: boolean; onAnswer: (d: Decision, a: Answer) => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
   const p = d.payload ?? {};
   const n = p.numbers ?? {};
   const approveLabel = {
     buy: `Copy & open chat · ${euro(n.offer)}`, repair: `Copy & open chat · ${euro(n.offer)}`, reply: 'Copy & open chat', pickup_run: 'Book the run',
-    ship: 'Copy & open chat', list: 'I’ve listed it', reprice: `Dropped to ${euro(p.to)}`,
+    ship: 'Copy & open chat', list: 'I’ve listed it', reprice: `Dropped to ${euro(p.to)}`, chat: p.message ? 'I replied myself' : 'Done',
   }[d.kind];
   const net = d.expected_net != null ? (d.kind === 'pickup_run' ? `saves ~${euro(d.expected_net)}` : `+${euro(d.expected_net)} net`) : null;
   return (
@@ -337,7 +356,13 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
           {p.photos && <div className="text-sm text-inksoft">Photos: {p.photos.join(' · ')}</div>}
         </>
       )}
-      {d.kind !== 'list' && d.kind !== 'pickup_run' && <MessageBox label={d.kind === 'reply' ? 'Draft reply' : 'Draft message'} text={p.message} onCopy={onCopy} />}
+      {d.kind === 'chat' && (
+        <div className="flex flex-col gap-1.5 text-sm">
+          {p.their && <div className="rounded-lg bg-void p-3"><span className="text-inksoft">{p.side === 'selling' ? 'Buyer' : 'Seller'}:</span> “{p.their}”</div>}
+          {p.why && <div className="text-amber-300">Why you: {p.why}</div>}
+        </div>
+      )}
+      {d.kind !== 'list' && d.kind !== 'pickup_run' && (d.kind !== 'chat' || p.message) && <MessageBox label={d.kind === 'chat' ? (p.own_words ? 'Your reply' : 'Suggested reply') : d.kind === 'reply' ? 'Draft reply' : 'Draft message'} text={p.message} onCopy={onCopy} />}
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy} onClick={() => onAnswer(d, 'approve')} className="min-h-[44px] px-4 rounded-xl bg-accent hover:bg-accent-light text-void font-bold flex items-center gap-2 disabled:opacity-50">
           <Check size={16} /> {approveLabel}
@@ -345,17 +370,27 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
         <button type="button" disabled={busy} onClick={() => onAnswer(d, 'skip')} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
           <SkipForward size={16} /> {d.kind === 'ship' ? 'Pick up instead' : 'Skip'}
         </button>
-        {['buy', 'repair', 'reply', 'ship'].includes(d.kind) && p.message && (
+        {['buy', 'repair', 'reply', 'ship', 'chat'].includes(d.kind) && p.message && (
           <button type="button" disabled={busy} onClick={() => onAnswer(d, 'autosend')} className="min-h-[44px] px-4 rounded-xl border border-accent text-accent-light hover:bg-accent/10 flex items-center gap-2 disabled:opacity-50">
-            <Bot size={16} /> Auto-send
+            <Bot size={16} /> {d.kind === 'chat' ? 'Send this reply' : 'Auto-send'}
           </button>
+        )}
+        {d.kind === 'chat' && (
+          <>
+            <button type="button" disabled={busy} onClick={() => onAnswer(d, 'own')} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
+              <MessageSquare size={16} /> Write my own
+            </button>
+            <button type="button" disabled={busy} onClick={() => onAnswer(d, 'takeover')} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
+              <Hand size={16} /> I’ll handle this chat
+            </button>
+          </>
         )}
         {['buy', 'repair', 'reply'].includes(d.kind) && (
           <button type="button" disabled={busy} onClick={() => onOwnOffer(d)} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
             <Pencil size={16} /> Change offer
           </button>
         )}
-        {p.listing?.url && <a href={p.listing.url} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-3 rounded-xl text-inksoft hover:text-ink flex items-center gap-1.5 text-sm"><ExternalLink size={14} /> Listing</a>}
+        {p.listing?.url && <a href={p.listing.url} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-3 rounded-xl text-inksoft hover:text-ink flex items-center gap-1.5 text-sm"><ExternalLink size={14} /> {d.kind === 'chat' ? 'Chat' : 'Listing'}</a>}
       </div>
     </article>
   );
@@ -474,13 +509,21 @@ function Team({ agents, paused, onToggle }: { agents: Record<string, AgentStatus
 }
 
 // ─── Settings ───────────────────────────────────────────────
+function extensionStatus(c: Company): string {
+  if (!c.ext_seen_at) return 'Chrome extension not connected yet: everything comes to your desk until it is.';
+  const mins = Math.round((Date.now() - new Date(c.ext_seen_at).getTime()) / 60000);
+  if (mins > 10) return `Chrome extension last seen ${mins < 120 ? `${mins} min` : `${Math.round(mins / 60)} h`} ago: offers come to your desk until it’s back.`;
+  return c.ext_live ? 'Chrome extension connected and sending for real.' : 'Chrome extension connected in dry-run mode: messages are filled in, not sent.';
+}
+
 const FIELDS: { key: keyof Company; label: string; hint: string; step?: number }[] = [
   { key: 'monthly_goal', label: 'Monthly profit goal (€)', hint: 'What Ledger measures the month against' },
   { key: 'min_net_flip', label: 'Profit floor per flip (€)', hint: 'Appraiser ignores anything below this' },
   { key: 'min_net_repair', label: 'Profit floor per repair (€)', hint: 'Repairs take your time — keep this higher' },
   { key: 'max_buy_price', label: 'Most you pay for one item (€)', hint: '' },
   { key: 'max_stock_value', label: 'Most money CompuSam ties up (€)', hint: 'Its offers in flight + what it bought and hasn’t sold. Your older Vault stock doesn’t count' },
-  { key: 'messages_per_day', label: 'Offers per day', hint: 'Protects your Wallapop account' },
+  { key: 'messages_per_day', label: 'New offers per day', hint: 'Replies and follow-ups are unlimited' },
+  { key: 'sell_floor_pct', label: 'Lowest selling price (share)', hint: '0.9 = the team may come down 10% from your listed price', step: 0.01 },
   { key: 'max_pickup_km', label: 'Pickup radius (km)', hint: 'Further away → buy with shipping' },
   { key: 'sell_costs', label: 'Cost per resale (€)', hint: 'Cleaning, packaging, a listing bump' },
   { key: 'pickup_cost', label: 'Cost per pickup (€)', hint: 'Fuel / transport' },
@@ -550,8 +593,21 @@ function Settings({ company, searches, onSaved }: { company: Company; searches: 
         </div>
 
         <div className="rounded-2xl bg-panel border border-line p-5 text-sm">
+          <h2 className="font-display text-lg font-bold flex items-center gap-2"><Bot size={16} /> Autopilot</h2>
+          <p className="text-ink2 mt-2">{extensionStatus(company)}</p>
+          <label className="flex items-start gap-2 mt-3">
+            <input type="checkbox" className="w-4 h-4 mt-0.5 accent-violet-500" checked={company.inbox_autopilot ?? true} onChange={async e => { if (await updateCompany({ inbox_autopilot: e.target.checked })) onSaved(); }} />
+            <span><b>The team runs my inbox</b><br /><span className="text-inksoft">Answers sellers and buyers within your limits, follows up, and sends you only what needs you.</span></span>
+          </label>
+          <label className="flex items-start gap-2 mt-3">
+            <input type="checkbox" className="w-4 h-4 mt-0.5 accent-violet-500" checked={company.autopilot_offers ?? true} onChange={async e => { if (await updateCompany({ autopilot_offers: e.target.checked })) onSaved(); }} />
+            <span><b>Send new offers without asking</b><br /><span className="text-inksoft">Up to {company.messages_per_day} a day. Offers with a ⚠ risk flag still come to you.</span></span>
+          </label>
+        </div>
+
+        <div className="rounded-2xl bg-panel border border-line p-5 text-sm">
           <h2 className="font-display text-lg font-bold flex items-center gap-2"><Bot size={16} /> Auto-send (Chrome extension)</h2>
-          <p className="text-ink2 mt-2">The CompuSam extension sends the messages you mark “Auto-send”, from your own logged-in Wallapop in Chrome, one at a time, outside quiet hours and within your daily limit. It starts in dry-run mode (fills the message, doesn’t send).</p>
+          <p className="text-ink2 mt-2">The CompuSam extension reads your Wallapop inbox for the team and sends their replies and offers from your own logged-in Wallapop in Chrome, one at a time, outside quiet hours. It starts in dry-run mode (fills the message, doesn’t send).</p>
           <div className="mt-3 text-xs text-inksoft">Extension key — paste it into the extension once:</div>
           <div className="mt-1 flex gap-2">
             <code className="flex-1 min-w-0 truncate rounded-lg bg-void border border-line2 px-3 py-2">{company.send_key ? `${company.send_key.slice(0, 6)}…${company.send_key.slice(-4)}` : '—'}</code>

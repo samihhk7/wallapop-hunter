@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "CompuSam Auto-send",
-  "version": "1.0.0",
-  "description": "Sends the Wallapop messages you approved in CompuSam (Auto-send), from your own logged-in Wallapop, one at a time.",
-  "permissions": ["storage", "alarms", "tabs", "scripting"],
+  "version": "1.1.0",
+  "description": "Lets your CompuSam team run your Wallapop inbox from this Chrome: reads new messages and sends the replies and offers, one at a time.",
+  "permissions": ["storage", "alarms", "tabs", "scripting", "cookies"],
   "host_permissions": [
     "https://es.wallapop.com/*",
+    "https://api.wallapop.com/*",
     "https://wallapop-hunter-api-production.up.railway.app/*"
   ],
   "background": { "service_worker": "background.js" },

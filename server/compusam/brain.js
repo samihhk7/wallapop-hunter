@@ -1,0 +1,88 @@
+// The inbox's brain: reads a Wallapop chat and drafts the next reply in Spanish,
+// within the price limits the code hands it. The model only writes words; every
+// number it writes is checked against those limits afterwards (inbox.js), and
+// anything it shouldn't decide alone goes to you instead.
+//
+// Needs ANTHROPIC_API_KEY on the server. COMPUSAM_AI_MODEL picks the model.
+import Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+
+const MODEL = process.env.COMPUSAM_AI_MODEL || 'claude-opus-5-5';
+// Haiku has no server-side refusal fallback; the others do.
+const FALLBACKS = !/haiku/i.test(MODEL);
+
+let client = null;
+export const brainReady = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+const getClient = () => (client ||= new Anthropic());
+
+export const ReplySchema = z.object({
+  intent: z.enum([
+    'accepts_our_price', 'counter_offer', 'declines', 'item_gone', 'buyer_offer', 'question',
+    'logistics', 'thanks_or_smalltalk', 'suspicious', 'other',
+  ]),
+  their_price: z.number().nullable(),   // a price THEY named in their latest message(s)
+  action: z.enum(['reply', 'no_reply', 'needs_you']),
+  reply: z.string(),                    // Spanish; '' when no reply
+  our_price: z.number().nullable(),     // the price OUR reply proposes or accepts, if any
+  outcome: z.enum(['none', 'agreed', 'lost']),
+  agreed_price: z.number().nullable(),
+  note: z.string(),                     // one short English line for the owner
+});
+
+const SYSTEM = `You manage Wallapop chats (Spain's second-hand marketplace) for the owner of a small reselling business in Spain. You write the owner's next chat message, in their name, as if typed by them.
+
+How to write:
+- Spanish from Spain, informal "tú", short: one or two sentences, never more than 250 characters.
+- Friendly and natural, like a normal person on Wallapop. No signature, no lists, no formal phrases, at most one emoji.
+- Answer what they asked. Do not repeat information already given in the chat.
+
+Hard rules (break one and the owner loses money or trust):
+1. Prices: follow the PRICE RULES in the facts exactly. Never write any amount outside them. If you are unsure, choose action "needs_you".
+2. Never invent facts about the item (condition, battery, accessories, invoice, warranty, reason for selling, defects). Use only the listing description and the facts given. If they ask something those don't answer, choose "needs_you" and draft the reply you would send if the owner confirms.
+3. Never share or ask for phone numbers, e-mail, addresses, bank details or links, and never suggest moving the conversation or payment off Wallapop.
+4. Do not fix a specific day, time or meeting place yourself. You may ask what day suits them; once they propose a time or place, choose "needs_you" (draft a reply that accepts it).
+5. Questions about a sale already in progress (shipping status, returns, disputes, delivery codes) → "needs_you".
+6. If they ask whether they are talking to a bot or a person, or anything feels like a scam (paying outside Wallapop, links, WhatsApp, a courier "agent"), choose "needs_you" and leave reply empty.
+7. If their latest message needs no answer ("ok", "gracias", a thumbs up after the deal is settled), choose "no_reply".
+
+Outcomes:
+- "agreed": both sides clearly agree on a price in this exchange (they accept our price, or your reply accepts theirs). Set agreed_price.
+- "lost": the item is sold or no longer available, or they clearly refuse our maximum (buying) / we refuse their final price (selling).
+- otherwise "none".
+
+Fill every field. "note" is one short line in English telling the owner what happened.`;
+
+function transcript(history) {
+  return history.map(m => {
+    const when = new Date(m.sent_at).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    if (m.type && m.type !== 'text') return `[${when}] (Wallapop notice) ${m.text}`;
+    return `[${when}] ${m.from_self ? 'OWNER' : 'THEM'}: ${m.text}`;
+  }).join('\n');
+}
+
+// facts: { side, item, priceRules, extra } (strings, built in inbox.js)
+// → ReplySchema object, or { action: 'needs_you', note } when the model declined
+export async function draftReply({ facts, history }) {
+  const userText = [
+    `SIDE: the owner is the ${facts.side === 'selling' ? 'SELLER (this is the owner\'s listing)' : 'BUYER (the owner wants to buy this)'}.`,
+    `ITEM: ${facts.item}`,
+    `PRICE RULES:\n${facts.priceRules}`,
+    facts.extra ? `MORE FACTS:\n${facts.extra}` : '',
+    `CHAT (oldest first):\n${transcript(history)}`,
+    'Write the owner\'s next message for the latest message(s) from THEM.',
+  ].filter(Boolean).join('\n\n');
+
+  const response = await getClient().beta.messages.parse({
+    model: MODEL,
+    max_tokens: 4000,
+    ...(FALLBACKS ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
+    output_config: { effort: 'low', format: betaZodOutputFormat(ReplySchema) },
+    system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: userText }],
+  });
+  if (response.stop_reason === 'refusal' || !response.parsed_output) {
+    return { action: 'needs_you', reply: '', note: 'The AI could not answer this one.', outcome: 'none', intent: 'other', their_price: null, our_price: null, agreed_price: null };
+  }
+  return response.parsed_output;
+}

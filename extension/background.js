@@ -1,16 +1,20 @@
 // CompuSam Auto-send — background worker.
 //
-// Every minute: ask CompuSam for the next message you approved with "Auto-send",
-// open that seller's chat on es.wallapop.com in a background tab (your own
-// logged-in session), put the message in the chat box and press Send — or, in
-// dry-run mode, fill it in without sending — then report the result.
+// Every minute, while it's switched on:
+//  1. reads your Wallapop inbox (your own logged-in session in this Chrome) and
+//     hands new messages to CompuSam, whose team decides the replies;
+//  2. sends the next message in the queue — replies first, then new offers — by
+//     opening that chat in a background tab, putting the message in the box and
+//     pressing Send (in dry-run mode it only fills the box).
 //
 // Deliberately plain: one message at a time with a gap between them, nothing out
-// during quiet hours or past your daily limit (the server enforces both), and it
-// stops itself if Wallapop shows a CAPTCHA, a login page or anything unexpected.
+// during quiet hours, at most your daily number of NEW offers (the server enforces
+// both), and it stops itself if Wallapop shows a CAPTCHA, a login page or
+// anything unexpected.
 
 const API = 'https://wallapop-hunter-api-production.up.railway.app';
-const MIN_GAP_MS = 90_000;        // at least 90 s between two messages
+const INBOX_URL = 'https://api.wallapop.com/bff/messaging/inbox?page_size=30&max_messages=15';
+const MIN_GAP_MS = 60_000;        // at least a minute between two messages
 const PAGE_TIMEOUT_MS = 45_000;
 
 chrome.runtime.onInstalled.addListener(async () => {
@@ -44,25 +48,110 @@ async function api(path, key, init = {}) {
   return json;
 }
 
+const blockedError = (message) => Object.assign(new Error(message), { blocked: true });
+
+// ─── 1. Inbox ────────────────────────────────────────────────
+async function readInbox() {
+  const cookie = await chrome.cookies.get({ url: 'https://es.wallapop.com', name: 'accessToken' });
+  if (!cookie?.value) throw blockedError('not logged in to Wallapop in this Chrome');
+  let r;
+  try {
+    r = await fetch(INBOX_URL, { headers: { Authorization: `Bearer ${decodeURIComponent(cookie.value)}` } });
+  } catch {
+    return readInboxInTab();
+  }
+  if (r.status === 401) throw blockedError('your Wallapop session expired: open Wallapop in Chrome and log in');
+  if (!r.ok) return readInboxInTab();
+  return r.json();
+}
+
+// Fallback: ask from inside an open Wallapop tab, exactly as the web app does
+async function readInboxInTab() {
+  const [tab] = await chrome.tabs.query({ url: 'https://es.wallapop.com/*' });
+  if (!tab) throw new Error('couldn\'t read the inbox; keep a Wallapop tab open');
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id }, world: 'MAIN', args: [INBOX_URL],
+    func: async (url) => {
+      const c = document.cookie.split(';').map(s => s.trim()).find(s => s.startsWith('accessToken='));
+      if (!c) return { error: 'not logged in' };
+      const r = await fetch(url, { headers: { Authorization: 'Bearer ' + decodeURIComponent(c.slice('accessToken='.length)) } });
+      return r.ok ? { data: await r.json() } : { error: `HTTP ${r.status}` };
+    },
+  });
+  if (!result?.data) throw new Error(result?.error || 'no answer from the Wallapop tab');
+  return result.data;
+}
+
+const slim = (c) => ({
+  hash: c.hash,
+  item: { hash: c.item?.hash, title: c.item?.title, price: c.item?.price?.amount, status: c.item?.status, is_mine: !!c.item?.is_mine, slug: c.item?.slug },
+  with_user: { name: c.with_user?.name },
+  messages: (c.messages?.messages || []).slice(0, 15).map(m => ({
+    id: m.id, from_self: !!m.from_self, text: String(m.text || '').slice(0, 600), timestamp: m.timestamp, type: m.type,
+  })),
+});
+
+async function syncInbox(key) {
+  const data = await readInbox();
+  const convs = data.conversations || [];
+  const { seen = {} } = await chrome.storage.local.get('seen');
+  const mark = (c) => `${c.messages?.messages?.[0]?.id || ''}|${c.item?.status || ''}`;
+  const changed = convs.filter(c => c.hash && seen[c.hash] !== mark(c));
+  for (let i = 0; i < changed.length; i += 8) {
+    const batch = changed.slice(i, i + 8);
+    await api('/api/compusam/ext/inbox', key, { method: 'POST', body: JSON.stringify({ conversations: batch.map(slim) }) });
+    for (const c of batch) seen[c.hash] = mark(c);
+    await chrome.storage.local.set({ seen });
+  }
+  await chrome.storage.local.set({ inboxAt: Date.now(), inboxChats: convs.length, inboxError: null });
+  return changed.length;
+}
+
+// ─── The minute tick ─────────────────────────────────────────
 async function tick(manual = false) {
   const s = await chrome.storage.local.get(['key', 'enabled', 'dryRun', 'busy', 'lastSentAt', 'busySince']);
   if (!s.key) return log('Paste your CompuSam key in the extension first.');
   if (!s.enabled && !manual) return;
   // A run that crashed mid-way shouldn't block forever
   if (s.busy && Date.now() - (s.busySince || 0) < 3 * 60_000) return;
-  if (!manual && Date.now() - (s.lastSentAt || 0) < MIN_GAP_MS) return;
+  await chrome.storage.local.set({ busy: true, busySince: Date.now() });
+  try {
+    try {
+      const n = await syncInbox(s.key);
+      if (n && manual) await log(`Inbox: handed ${n} updated chat${n === 1 ? '' : 's'} to the team.`);
+    } catch (e) {
+      await chrome.storage.local.set({ inboxError: e.message });
+      if (e.blocked) {
+        await chrome.storage.local.set({ enabled: false });
+        return log(`Stopped: ${e.message}.`);
+      }
+      await log(`Couldn't read your inbox: ${e.message}`);
+    }
+    if (!manual && Date.now() - (s.lastSentAt || 0) < MIN_GAP_MS) return;
+    return await sendNext(s, manual);
+  } finally {
+    await chrome.storage.local.set({ busy: false });
+  }
+}
 
+// ─── 2. Send the next message ────────────────────────────────
+async function sendNext(s, manual) {
+  const dryRun = s.dryRun !== false;
   let queue;
-  try { queue = await api('/api/compusam/ext/queue', s.key); }
+  try { queue = await api('/api/compusam/ext/queue', s.key, { headers: { 'X-CompuSam-Mode': dryRun ? 'dry' : 'live' } }); }
   catch (e) { return log(`Can't reach CompuSam: ${e.message}`); }
   const job = queue.items?.[0];
-  if (!job) return log(queue.waiting ? `Waiting: ${queue.waiting}.` : 'Nothing to send.');
+  if (!job) {
+    const idle = queue.waiting ? `Waiting: ${queue.waiting}.` : 'Nothing to send.';
+    await chrome.storage.local.set({ lastStatus: idle });
+    if (manual) await log(idle);
+    return null;
+  }
 
-  await chrome.storage.local.set({ busy: true, busySince: Date.now() });
-  const dryRun = s.dryRun !== false;
+  const url = job.openUrl || `https://es.wallapop.com/app/chat?itemId=${encodeURIComponent(job.itemId)}`;
   let tab, result;
   try {
-    tab = await chrome.tabs.create({ url: `https://es.wallapop.com/app/chat?itemId=${encodeURIComponent(job.itemId)}`, active: false });
+    tab = await chrome.tabs.create({ url, active: false });
     await waitForLoad(tab.id);
     const [{ result: r }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: sendInPage, args: [job.message, dryRun] });
     result = r || { ok: false, error: 'no answer from the page' };
@@ -74,9 +163,10 @@ async function tick(manual = false) {
   catch (e) { await log(`Couldn't report back: ${e.message}`); }
 
   if (result.blocked) await chrome.storage.local.set({ enabled: false });
-  await chrome.storage.local.set({ busy: false, ...(result.ok && !dryRun ? { lastSentAt: Date.now() } : {}) });
+  if (result.ok && !dryRun) await chrome.storage.local.set({ lastSentAt: Date.now() });
+  const what = job.kind === 'chat' ? 'reply' : 'offer';
   await log(result.ok
-    ? (dryRun ? `Dry run: filled the message for “${job.title}” (not sent). The tab is left open for you to check.` : `Sent to “${job.title}”.`)
+    ? (dryRun ? `Dry run: filled the ${what} for “${job.title}” (not sent). The tab is left open for you to check.` : `Sent ${what} for “${job.title}”.`)
     : `Failed for “${job.title}”: ${result.error}${result.blocked ? ' — auto-send paused.' : ''}`);
 
   // Dry run leaves the tab so you can see it; a real send closes it
@@ -102,13 +192,13 @@ async function sendInPage(message, dryRun) {
   if (/\/(login|signin|acceder)/i.test(location.pathname)) return { ok: false, blocked: true, error: 'not logged in to Wallapop in this Chrome' };
 
   let box = null;
-  for (let i = 0; i < 40 && !box; i++) {
+  for (let i = 0; i < 60 && !box; i++) {
     if (blocked()) return { ok: false, blocked: true, error: 'Wallapop is asking for a CAPTCHA / human check' };
     box = document.querySelector('textarea.wallapop-chat-input__textarea');
     if (!box) await wait(500);
   }
   if (!box) return { ok: false, error: 'chat box not found (listing gone, or Wallapop changed its page)' };
-  if (message.length > 300) return { ok: false, error: 'message longer than Wallapop allows (300)' };
+  if (message.length > 300) return { ok: false, error: 'message longer than 300 characters' };
 
   box.focus();
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;

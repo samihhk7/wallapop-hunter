@@ -6,7 +6,14 @@ import { createVaultItemForDeal, proposeListing } from './agents/lister.js';
 import { must } from './context.js';
 
 const ANSWERS = { approve: 'approved', skip: 'skipped', autosend: 'approved' };
-const SENDABLE = ['buy', 'repair', 'reply', 'ship'];
+const SENDABLE = ['buy', 'repair', 'reply', 'ship', 'chat'];
+const OFFER_KINDS = ['buy', 'repair'];          // the only messages that count towards the daily limit
+const OPEN_DEALS = ['proposed', 'offered', 'negotiating'];
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// The Chrome extension checked in recently and is sending for real (not dry run)
+export const extensionLive = (company, now = Date.now()) =>
+  !!(company?.ext_live && company.ext_seen_at && now - Date.parse(company.ext_seen_at) < 10 * 60000);
 
 export async function answerDecision(ctx, ownerId, decisionId, answer) {
   const status = ANSWERS[answer];
@@ -38,26 +45,41 @@ export async function companyBySendKey(ctx, key) {
   return must(await ctx.db.from('compusam_company').select('*').eq('send_key', key).maybeSingle(), 'company by key');
 }
 
-export async function sendQueue(ctx, company) {
+// mode: 'live' | 'dry' — what the extension is set to (remembered, so Closer
+// only puts offers on autopilot while something is actually sending them).
+// Replies to chats go first; new offers follow, up to the daily limit.
+export async function sendQueue(ctx, company, mode = null) {
   const owner = company.owner_id;
+  if (mode === 'live' || mode === 'dry') {
+    must(await ctx.db.from('compusam_company').update({ ext_seen_at: new Date().toISOString(), ext_live: mode === 'live' }).eq('owner_id', owner), 'extension heartbeat');
+  }
   const hour = ctx.madridHour();
   const quiet = company.quiet_start_hour > company.quiet_end_hour
     ? hour >= company.quiet_start_hour || hour < company.quiet_end_hour
     : hour >= company.quiet_start_hour && hour < company.quiet_end_hour;
   if (quiet) return { items: [], waiting: 'quiet hours' };
-  const sentToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('send_status', 'sent').gte('sent_at', ctx.todayStartIso()));
-  if (sentToday >= company.messages_per_day) return { items: [], waiting: `daily limit reached (${sentToday}/${company.messages_per_day})` };
+  const offersToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).in('kind', OFFER_KINDS).eq('send_status', 'sent').gte('sent_at', ctx.todayStartIso()));
+  const limit = company.messages_per_day;
   const rows = must(await ctx.db.from('compusam_decisions')
-    .select('id, kind, title, payload, deal:compusam_deals!inner(listing:compusam_listings!inner(wallapop_id, url, title))')
+    .select('id, kind, title, payload, decided_at, deal:compusam_deals(listing:compusam_listings(wallapop_id, url, title))')
     .eq('owner_id', owner).eq('status', 'approved').eq('send_status', 'queued')
-    .order('decided_at', { ascending: true }).limit(3), 'load send queue') || [];
+    .order('decided_at', { ascending: true }).limit(30), 'load send queue') || [];
+  const replies = rows.filter(r => !OFFER_KINDS.includes(r.kind));
+  const offers = offersToday < limit ? rows.filter(r => OFFER_KINDS.includes(r.kind)) : [];
+  const items = [...replies, ...offers].map(r => {
+    const hash = r.payload?.conv_hash;
+    const itemId = r.deal?.listing?.wallapop_id;
+    const openUrl = hash ? `https://es.wallapop.com/app/chat?conversationId=${encodeURIComponent(hash)}`
+      : itemId ? `https://es.wallapop.com/app/chat?itemId=${encodeURIComponent(itemId)}` : null;
+    return {
+      id: r.id, kind: r.kind, title: r.payload?.listing?.title || r.deal?.listing?.title || r.title,
+      itemId, openUrl, message: String(r.payload?.message || '').slice(0, 300),
+    };
+  }).filter(i => i.openUrl && i.message).slice(0, 3);
+  const heldOffers = rows.some(r => OFFER_KINDS.includes(r.kind)) && offersToday >= limit;
   return {
-    items: rows.map(r => ({
-      id: r.id, kind: r.kind, title: r.deal?.listing?.title || r.title,
-      itemId: r.deal?.listing?.wallapop_id, url: r.deal?.listing?.url,
-      message: String(r.payload?.message || '').slice(0, 300),
-    })).filter(i => i.itemId && i.message),
-    sentToday, limit: company.messages_per_day,
+    items, offersToday, limit,
+    ...(!items.length && heldOffers ? { waiting: `new-offer limit reached (${offersToday}/${limit}); replies still go out` } : {}),
   };
 }
 
@@ -72,7 +94,9 @@ export async function reportSend(ctx, company, decisionId, result = {}) {
     const updated = must(await ctx.db.from('compusam_decisions')
       .update({ send_status: 'sent', sent_at: new Date().toISOString(), send_error: null }).eq('id', d.id).select().single(), 'mark sent');
     await processDecision(ctx, updated);
-    await ctx.log(owner, 'closer', `🤖 Sent from your Wallapop: “${d.payload.message}” → ${name}.`, { deal_id: d.deal_id });
+    await ctx.log(owner, d.kind === 'chat' ? 'inbox' : 'closer',
+      d.kind === 'chat' ? `💬 ${d.payload?.nudge ? 'Followed up' : 'Replied'} (${d.title}): “${d.payload.message}”` : `🤖 Sent from your Wallapop: “${d.payload.message}” → ${name}.`,
+      d.deal_id ? { deal_id: d.deal_id } : null);
     return { ok: true };
   }
 
@@ -142,7 +166,8 @@ export async function processDecision(ctx, d) {
       if (approved) {
         await ctx.updateDeal(owner, d.deal_id, { status: 'offered' });
         await ctx.log(owner, 'closer', `Offer sent: €${p.numbers?.offer} for “${shortName(d.title)}”.`, { deal_id: d.deal_id });
-        await ctx.telegram?.dealPrompt(company, d.deal_id, 'offered');
+        // With the inbox on autopilot the team reads the seller's answer itself
+        if (!(company.inbox_autopilot && extensionLive(company))) await ctx.telegram?.dealPrompt(company, d.deal_id, 'offered');
       } else {
         await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'skipped by you' });
         const deal = await ctx.deal(owner, d.deal_id);
@@ -157,7 +182,7 @@ export async function processDecision(ctx, d) {
           await ctx.log(owner, 'closer', `Deal agreed at €${p.price} for “${shortName(d.title)}”. Over to Dispatch.`, { deal_id: d.deal_id });
         } else if (p.action === 'counter') {
           await ctx.updateDeal(owner, d.deal_id, { status: 'negotiating', offer_price: p.price, expected_net: p.expected_net });
-          await ctx.telegram?.dealPrompt(company, d.deal_id, 'offered');
+          if (!(company.inbox_autopilot && extensionLive(company))) await ctx.telegram?.dealPrompt(company, d.deal_id, 'offered');
         } else {
           await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'seller asked too much' });
         }
@@ -197,10 +222,45 @@ export async function processDecision(ctx, d) {
       }
       break;
     }
+    case 'chat': {
+      // Only when the team's own words went out; if you replied yourself, the
+      // inbox reads what you actually wrote on the next sync
+      if (approved && d.send_status === 'sent') await applyChatOutcome(ctx, company, d);
+      break;
+    }
     default:
       break;
   }
   must(await ctx.db.from('compusam_decisions').update({ processed: true, status: d.status === 'approved' ? 'done' : d.status }).eq('id', d.id), 'mark processed');
+}
+
+// A chat reply went out: move the deal along with what was agreed in it.
+async function applyChatOutcome(ctx, company, d) {
+  const owner = d.owner_id;
+  const p = d.payload || {};
+  const name = shortName(p.listing?.title || d.title);
+  const price = Math.round(Number(p.agreed_price) || 0);
+  if (p.side === 'buying' && d.deal_id) {
+    const deal = await ctx.deal(owner, d.deal_id);
+    if (!deal || !OPEN_DEALS.includes(deal.status)) return;
+    if (p.outcome === 'agreed' && price > 0) {
+      await dealAction(ctx, owner, d.deal_id, 'accepted', price);
+      await ctx.telegram?.send(company, `🤝 <b>${esc(name)}</b>: the seller agreed to <b>€${price}</b>. Dispatch is planning how to get it; you'll get a card.`).catch(() => {});
+    } else if (p.outcome === 'lost') {
+      await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: p.note || 'seller said no' });
+      await ctx.log(owner, 'inbox', `“${name}”: ${p.note || 'the seller said no'}. Deal closed.`, { deal_id: d.deal_id });
+    } else if (Number(p.our_price) > 0 && Number(p.our_price) !== Number(deal.offer_price)) {
+      await ctx.updateDeal(owner, d.deal_id, { status: 'negotiating', offer_price: Math.round(Number(p.our_price)) });
+    } else if (deal.status === 'offered' && !p.nudge) {
+      await ctx.updateDeal(owner, d.deal_id, { status: 'negotiating' });
+    }
+    return;
+  }
+  if (p.side === 'selling' && p.outcome === 'agreed' && price > 0) {
+    const who = esc(d.title.split(' · ')[0] || 'A buyer');
+    await ctx.log(owner, 'inbox', `Agreed to sell “${name}” for €${price} (${who}).`);
+    await ctx.telegram?.send(company, `🤝 <b>${esc(name)}</b>: agreed to sell for <b>€${price}</b> to ${who}. Accept their offer in Wallapop when it arrives, or arrange the handover.${p.listing?.url ? ` <a href="${esc(p.listing.url)}">Open chat</a>` : ''}`).catch(() => {});
+  }
 }
 
 // Things only you know: the seller said yes, countered, you bought it, repaired it, sold it.
