@@ -1,7 +1,7 @@
 // CompuSam's decision logic. Run with: npm test (from server/)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { productTypeOf, modelAndVariant, isBroken, redFlag, marketValue, damageIn } from '../compusam/valuation.js';
+import { productTypeOf, modelAndVariant, isBroken, redFlag, marketValue, damageIn, negotiationCue, dealScore } from '../compusam/valuation.js';
 import { diagnose } from '../compusam/repairs.js';
 import { priceDeal, evaluateCounter, firstOfferMessage, shortName } from '../compusam/negotiation.js';
 import { haversineKm, logisticsFor, planRun, nextPickupSlot } from '../compusam/routing.js';
@@ -44,6 +44,50 @@ test('damage hidden in the description is found', () => {
   assert.equal(d.battery, 90);
   assert.equal(damageIn('Sin golpes ni rayas, pantalla perfecta, batería al 88%').broken, false);
   assert.equal(damageIn('sufrió un golpe por detrás, requiere cambio de carcasa').broken, true);
+});
+
+test('the €300 "iphone 15 pro" (broken screen + broken back) is not a flip and not an easy repair', () => {
+  const desc = '90 de salud. Pantalla delantera rota que necesita cambio. Parte de atras poco rota yo no lo combiaria ya que no se nota tanto. 256 Gb';
+  assert.equal(damageIn(desc).broken, true);
+  const r = diagnose({ title: 'iphone 15 pro', description: desc, productType: 'iphone', model: 'iphone 15 pro' });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /back glass/);
+  // A clean screen-only job is still fine
+  assert.equal(diagnose({ title: 'iPhone 13 pantalla rota', description: 'solo la pantalla, todo lo demás perfecto', productType: 'iphone', model: 'iphone 13' }).ok, true);
+});
+
+test('negotiation cues from the description change the opening offer', () => {
+  assert.equal(negotiationCue('Precio fijo, no acepto ofertas'), 'firm');
+  assert.equal(negotiationCue('Urge vender, me mudo'), 'urgent');
+  assert.equal(negotiationCue('Precio negociable'), 'flexible');
+  assert.equal(negotiationCue('Perfecto estado'), null);
+  const base = { asking: 300, resale: 400, costs: 12, minNet: 50, maxBuy: 400 };
+  assert.equal(priceDeal({ ...base, cue: 'urgent' }).offer, 255);   // 15% under
+  assert.equal(priceDeal(base).offer, 270);                         // 10% under
+  assert.equal(priceDeal({ ...base, cue: 'firm' }).offer, 290);     // barely under
+  // Fixed price above our ceiling: no point offering
+  assert.equal(priceDeal({ asking: 360, resale: 400, costs: 12, minNet: 50, maxBuy: 400, cue: 'firm' }).ok, false);
+});
+
+test('one vote per seller per price, and demand sets the sell speed', () => {
+  const shop = Array.from({ length: 10 }, () => ({ price: 200, sellerId: 'shop' }));
+  const privates = [380, 390, 400, 410, 420].map((price, i) => ({ price, sellerId: `p${i}` }));
+  const v = marketValue([...shop, ...privates]);
+  assert.equal(v.comparables, 6, 'ten identical shop listings count once (15 → 6)');
+  assert.equal(v.market, Math.round(395 * 0.95), 'so the shop no longer drags the median to €200');
+  assert.equal(v.liquidity, 'normal', 'no listing dates: assume normal');
+  const day = 86400000, now = Date.now();
+  const fresh = [380, 390, 400, 410, 420, 430].map((price, i) => ({ price, sellerId: `s${i}`, listedAt: new Date(now - (i + 1) * day).toISOString() }));
+  const stale = fresh.map(c => ({ ...c, listedAt: new Date(now - 40 * day).toISOString() }));
+  assert.equal(marketValue(fresh).liquidity, 'fast', 'most listings are days old: they turn over');
+  assert.equal(marketValue(stale).liquidity, 'slow', 'listings sitting for weeks');
+  assert.equal(marketValue(fresh).resale, marketValue(stale).resale, 'speed ranks deals; it does not change the price');
+});
+
+test('deal score prefers fast-selling, capital-light deals', () => {
+  const phone = dealScore({ expectedNet: 80, buyPrice: 250, daysToSell: 4, confidence: 'high' });
+  const laptop = dealScore({ expectedNet: 90, buyPrice: 400, daysToSell: 18, confidence: 'medium' });
+  assert.ok(phone > laptop, `phone ${phone} should beat laptop ${laptop}`);
 });
 
 test('broken and red-flag listings', () => {

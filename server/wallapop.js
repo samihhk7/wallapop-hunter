@@ -260,6 +260,9 @@ const ACCESSORY_KEYWORDS_ANYWHERE = [
   'compatible con', 'compatible iphone', 'compatible macbook',
   'compatible ps5', 'compatible ps4', 'compatible playstation', 'compatible switch', 'compatible nintendo',
   'para ps5', 'para ps4', 'para playstation', 'para switch', 'para nintendo', 'para steam deck',
+  // AirPods parts sold separately
+  'auricular derecho', 'auricular izquierdo', 'auricular suelto', 'solo estuche', 'estuche de carga', 'caja de carga',
+  'solo el estuche', 'solo la caja', 'solo un auricular', 'un solo auricular',
 ];
 // Console/gaming add-ons. Only counted when the title STARTS with them ("Mando PS5"),
 // because console listings mention them in passing ("PS5 con 2 mandos y juegos").
@@ -267,6 +270,7 @@ const ACCESSORY_KEYWORDS_START = [
   'mando', 'mandos', 'volante', 'juego', 'juegos', 'tarjeta', 'ssd', 'disco', 'memoria',
   'camara', 'cámara', 'dock', 'base', 'estuche', 'cartucho', 'cartuchos', 'amiibo',
   'skin', 'vinilo', 'pegatina', 'pegatinas', 'raton', 'ratón', 'teclado', 'joycon', 'joy-con', 'gafas',
+  'auricular', 'estuche', 'caja',
 ];
 const ACCESSORY_KEYWORDS_LEADING = [
   'funda', 'fundas', 'carcasa', 'carcasas', 'protector', 'protectores', 'templado',

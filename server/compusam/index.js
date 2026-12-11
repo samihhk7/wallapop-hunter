@@ -3,6 +3,7 @@
 //
 // Turned on with COMPUSAM_ENABLED=true on the server. TELEGRAM_BOT_TOKEN adds the bot.
 import { makeContext } from './context.js';
+import { reclassifyAll } from './listings.js';
 import { createTelegram } from './telegram.js';
 import { scout } from './agents/scout.js';
 import { appraiser } from './agents/appraiser.js';
@@ -22,7 +23,18 @@ export function createCompusam(db, { telegramToken = process.env.TELEGRAM_BOT_TO
   return ctx;
 }
 
+// At startup: re-read every stored listing (candidates and price comparables)
+// with the current rules, so a rule change also cleans the price data.
+async function tidyListings(ctx) {
+  for (const company of await ctx.companies()) {
+    const changed = await reclassifyAll(ctx, company.owner_id);
+    if (changed) await ctx.log(company.owner_id, 'appraiser', `Re-read stored listings with the latest rules: ${changed} reclassified (product or condition).`);
+    console.log(`[compusam] reclassified ${changed} listings for ${company.owner_id}`);
+  }
+}
+
 export function startCompusam(ctx) {
+  tidyListings(ctx).catch(e => console.error('[compusam] tidy failed:', e.message));
   const running = new Set();
   for (const agent of AGENTS) {
     const tick = async () => {

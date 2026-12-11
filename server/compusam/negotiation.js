@@ -1,6 +1,6 @@
 // Closer's playbook: what to offer, the most we'd ever pay, how to answer a
 // counter-offer, and the Spanish messages to send. Pure functions.
-import { round5, floor5 } from './valuation.js';
+import { round5, floor5, OPENING_DISCOUNT } from './valuation.js';
 
 // The numbers behind one possible buy.
 //   asking     seller's price
@@ -9,17 +9,21 @@ import { round5, floor5 } from './valuation.js';
 //   minNet     the profit floor for this kind of deal
 //   maxBuy     never pay more than this for one item
 // → { ok, offer, walkAway, expectedNet, reason }
-export function priceDeal({ asking, resale, costs, minNet, maxBuy }) {
+//   cue        what the description says: 'firm' | 'flexible' | 'urgent' | null
+export function priceDeal({ asking, resale, costs, minNet, maxBuy, cue = null }) {
   const walkAway = floor5(Math.min(resale - costs - minNet, maxBuy));
   if (walkAway <= 0) return { ok: false, reason: 'no margin at any price' };
-  // Open about 10% under asking — normal on Wallapop — but never above our ceiling.
-  let offer = round5(asking * 0.9);
+  // Open under asking — ~10% is normal on Wallapop, more if the seller says
+  // "negociable"/"urge", almost nothing if "precio fijo" — never above our ceiling.
+  const discount = OPENING_DISCOUNT[cue] ?? OPENING_DISCOUNT.default;
+  let offer = round5(asking * (1 - discount));
   if (asking <= walkAway) {
     offer = Math.min(offer, walkAway);
   } else {
     const gap = (asking - walkAway) / asking;
-    // More than ~15% above our ceiling: sellers rarely move that far, skip it.
-    if (gap > 0.15) return { ok: false, reason: `asking €${asking} is ${Math.round(gap * 100)}% above the most we'd pay (€${walkAway})` };
+    // How far a seller realistically comes down: barely if "precio fijo".
+    const reach = cue === 'firm' ? 0.03 : cue ? 0.2 : 0.15;
+    if (gap > reach) return { ok: false, reason: `asking €${asking} is ${Math.round(gap * 100)}% above the most we'd pay (€${walkAway})${cue === 'firm' ? ' and the price is fixed' : ''}` };
     offer = Math.min(offer, walkAway);
   }
   // Don't open so low it reads as an insult

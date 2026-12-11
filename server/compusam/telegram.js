@@ -66,11 +66,13 @@ export function createTelegram(token, { appUrl = '' } = {}) {
       const name = esc(shortName(l?.title));
       const link = l?.url ? ` · <a href="${esc(l.url)}">open</a>` : '';
       const prompts = {
-        offered: [`💬 Offer out for <b>${name}</b> (${euro(deal.offer_price)})${link}. When the seller answers:`,
-          [[{ text: '✅ Said yes', callback_data: `x:${dealId}:accepted` }, { text: '💬 Countered', callback_data: `p:${dealId}:counter` }],
-           [{ text: '❌ No / gone', callback_data: `x:${dealId}:lost` }]]],
+        offered: [`💬 Offer sent for <b>${name}</b> (${euro(deal.offer_price)})${link}.
+When the seller <b>replies in Wallapop</b>, tell me what they said:`,
+          [[{ text: '✅ Seller accepted', callback_data: `x:${dealId}:accepted` }, { text: '💬 Seller countered', callback_data: `p:${dealId}:counter` }],
+           [{ text: '❌ Seller said no / gone', callback_data: `x:${dealId}:lost` }, { text: '↩ I didn’t send it', callback_data: `x:${dealId}:undo` }]]],
         pickup: [`📦 <b>${name}</b> (${euro(deal.agreed_price ?? deal.offer_price)}). Once you have it:`,
-          [[{ text: '📦 Bought it', callback_data: `p:${dealId}:bought` }, { text: '❌ Fell through', callback_data: `x:${dealId}:lost` }]]],
+          [[{ text: '📦 Bought it', callback_data: `p:${dealId}:bought` }, { text: '❌ Fell through', callback_data: `x:${dealId}:lost` }],
+           [{ text: '↩ Seller hasn’t accepted (undo)', callback_data: `x:${dealId}:undo` }]]],
         repairing: [`🔧 <b>${name}</b> is on the repair bench. When it works:`,
           [[{ text: '🔧 Repaired', callback_data: `x:${dealId}:repaired` }]]],
         listed: [`🏷 <b>${name}</b> is listed at ${euro(deal.listed_price)}. When it sells:`,
@@ -109,6 +111,7 @@ export function createTelegram(token, { appUrl = '' } = {}) {
       lines.push(`Price ${euro(p.price)} (accept down to ${euro(p.floor_price)})`, `<code>${esc(p.title)}</code>`, `<code>${esc(p.description)}</code>`);
     } else if (p.message) {
       lines.push(`<code>${esc(p.message)}</code>`);
+      lines.push('<i>1) Open the listing → Chat · 2) paste the message · 3) tap “I sent it”</i>');
     }
     const url = p.listing?.url;
     if (url) lines.push(`<a href="${esc(url)}">Open listing</a>`);
@@ -116,13 +119,18 @@ export function createTelegram(token, { appUrl = '' } = {}) {
     return lines.join('\n');
   }
 
+  // Message cards: the first row opens the listing (Telegram url button); the
+  // answer buttons say what actually happened — "I sent it", not "approve".
   function decisionButtons(d) {
     const p = d.payload || {};
     const yes = {
-      buy: `✅ Approve ${euro(p.numbers?.offer)}`, repair: `✅ Approve ${euro(p.numbers?.offer)}`, reply: '✅ Send it',
-      pickup_run: '✅ Book the run', ship: '✅ Buy with shipping', list: '✅ Listed it', reprice: `✅ Drop to ${euro(p.to)}`,
-    }[d.kind] || '✅ Approve';
-    return [[{ text: yes, callback_data: `d:${d.id}:a` }, { text: d.kind === 'ship' ? '🚗 Pick up instead' : '⏭ Skip', callback_data: `d:${d.id}:s` }]];
+      buy: `✅ I sent it (${euro(p.numbers?.offer)})`, repair: `✅ I sent it (${euro(p.numbers?.offer)})`, reply: '✅ I sent it',
+      pickup_run: '✅ Book the run', ship: '✅ I asked for shipping', list: '✅ I’ve listed it', reprice: `✅ Dropped to ${euro(p.to)}`,
+    }[d.kind] || '✅ Done';
+    const rows = [];
+    if (p.listing?.url && ['buy', 'repair', 'reply', 'ship'].includes(d.kind)) rows.push([{ text: '📨 Open listing in Wallapop', url: p.listing.url }]);
+    rows.push([{ text: yes, callback_data: `d:${d.id}:a` }, { text: d.kind === 'ship' ? '🚗 Pick up instead' : '⏭ Skip', callback_data: `d:${d.id}:s` }]);
+    return rows;
   }
 
   async function notifyPending() {
@@ -162,7 +170,7 @@ export function createTelegram(token, { appUrl = '' } = {}) {
     const [kind, id, what] = String(q.data || '').split(':');
     if (kind === 'd') {
       const r = await answerDecision(ctx, company.owner_id, id, what === 'a' ? 'approve' : 'skip');
-      return ack(r.ok ? (what === 'a' ? 'Approved' : 'Skipped') : r.error);
+      return ack(r.ok ? (what === 'a' ? 'Noted' : 'Skipped') : r.error);
     }
     if (kind === 'x') {
       const r = await dealAction(ctx, company.owner_id, id, what);

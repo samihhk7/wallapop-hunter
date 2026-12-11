@@ -19,7 +19,7 @@ export async function answerDecision(ctx, ownerId, decisionId, answer) {
   if (!updated) return { ok: false, error: 'already answered' };
   await processDecision(ctx, updated);
   const company = await ctx.company(ownerId);
-  await ctx.telegram?.markAnswered(company, d.id, status === 'approved' ? '✅ Approved' : '⏭ Skipped');
+  await ctx.telegram?.markAnswered(company, d.id, status === 'approved' ? '✅ Done' : '⏭ Skipped');
   return { ok: true, decision: updated };
 }
 
@@ -167,6 +167,31 @@ export async function dealAction(ctx, ownerId, dealId, action, rawPrice) {
     case 'lost': {
       await ctx.updateDeal(ownerId, dealId, { status: 'lost', lost_reason: 'marked lost by you' });
       return { ok: true };
+    }
+    case 'undo': {
+      // A tap in the wrong place: step the deal back one stage.
+      if (['accepted', 'negotiating'].includes(deal.status)) {
+        await ctx.updateDeal(ownerId, dealId, { status: 'offered', agreed_price: null, logistics: null, pickup_run_id: null });
+        must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true })
+          .eq('owner_id', ownerId).eq('deal_id', dealId).eq('status', 'pending'), 'withdraw follow-ups');
+        await ctx.log(ownerId, 'closer', `Undone: “${name}” is back to “offer sent, waiting for the seller”.`, { deal_id: dealId });
+        return { ok: true, status: 'offered' };
+      }
+      if (deal.status === 'offered') {
+        // "I sent it" by mistake: the offer card goes back on the desk
+        await ctx.updateDeal(ownerId, dealId, { status: 'proposed' });
+        const card = must(await ctx.db.from('compusam_decisions').select('id').eq('owner_id', ownerId).eq('deal_id', dealId)
+          .in('kind', ['buy', 'repair']).order('created_at', { ascending: false }).limit(1).maybeSingle(), 'find offer card');
+        if (card) {
+          must(await ctx.db.from('compusam_decisions').update({
+            status: 'pending', processed: false, notified: false, decided_at: null,
+            expires_at: new Date(Date.now() + 24 * 3600000).toISOString(),
+          }).eq('id', card.id), 'reopen offer card');
+        }
+        await ctx.log(ownerId, 'closer', `Undone: the offer for “${name}” is back on your desk (not sent).`, { deal_id: dealId });
+        return { ok: true, status: 'proposed' };
+      }
+      return { ok: false, error: `nothing to undo from “${deal.status}”` };
     }
     default:
       return { ok: false, error: `unknown action ${action}` };

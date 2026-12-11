@@ -99,7 +99,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
     setBusy(deal.id);
     const r = await dealAction(deal.id, action, price);
     setBusy(null);
-    if (r.ok) setToast(action === 'counter' ? 'Closer is drafting a reply — it’ll appear on your desk' : action === 'sold' ? `Sold${r.profit != null ? ` — +€${r.profit}` : ''}` : 'Saved');
+    if (r.ok) setToast(action === 'counter' ? 'Closer is drafting a reply — it’ll appear on your desk' : action === 'sold' ? `Sold${r.profit != null ? ` — +€${r.profit}` : ''}` : action === 'undo' ? 'Undone' : 'Saved');
     refresh();
   };
 
@@ -211,7 +211,7 @@ function Desk({ data, busy, onAnswer, onCopy }: { data: HQData; busy: string | n
           <h2 className="font-display text-xl font-bold">Your desk</h2>
           <span className="text-sm text-inksoft">{data.decisions.length} waiting · +{euro(data.decisions.reduce((a, d) => a + (Number(d.expected_net) || 0), 0))} if you approve all</span>
         </div>
-        <p className="text-sm text-inksoft -mt-1">Nothing is bought, sent or listed until you tap. Approving a message copies it and opens the listing — you press send in Wallapop.</p>
+        <p className="text-sm text-inksoft -mt-1">Nothing is bought, sent or listed until you tap. “Copy & open chat” copies the message and opens the listing — tap Chat, paste, send.</p>
         {data.decisions.length === 0 && (
           <div className="rounded-xl border border-dashed border-line2 p-6 text-center text-inksoft">Nothing waiting. The team will put deals here as they find them.</div>
         )}
@@ -263,8 +263,8 @@ function DecisionCard({ d, busy, onAnswer, onCopy }: { d: Decision; busy: boolea
   const p = d.payload ?? {};
   const n = p.numbers ?? {};
   const approveLabel = {
-    buy: `Approve offer · ${euro(n.offer)}`, repair: `Approve offer · ${euro(n.offer)}`, reply: 'Send reply', pickup_run: 'Book the run',
-    ship: 'Buy with shipping', list: 'I’ve listed it', reprice: `Drop to ${euro(p.to)}`,
+    buy: `Copy & open chat · ${euro(n.offer)}`, repair: `Copy & open chat · ${euro(n.offer)}`, reply: 'Copy & open chat', pickup_run: 'Book the run',
+    ship: 'Copy & open chat', list: 'I’ve listed it', reprice: `Dropped to ${euro(p.to)}`,
   }[d.kind];
   const net = d.expected_net != null ? (d.kind === 'pickup_run' ? `saves ~${euro(d.expected_net)}` : `+${euro(d.expected_net)} net`) : null;
   return (
@@ -374,13 +374,15 @@ function DealCard({ d, busy, onAct }: { d: Deal; busy: boolean; onAct: (d: Deal,
       {d.status === 'accepted' && <div className="text-ink2">{logistics}</div>}
       <div className="flex flex-wrap gap-2">
         {['offered', 'negotiating'].includes(d.status) && <>
-          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'accepted')}>Said yes</button>
-          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'counter', 'What price did the seller ask for? (€)')}>Countered…</button>
-          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'lost')}>No / gone</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'accepted')}>Seller accepted</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'counter', 'What price did the seller ask for? (€)')}>Seller countered…</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'lost')}>Seller said no</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'undo')}>↩ Not sent</button>
         </>}
         {d.status === 'accepted' && <>
           <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'bought', `How much did you pay? (€)`)}>Bought it…</button>
           <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'lost')}>Fell through</button>
+          <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'undo')}>↩ Undo</button>
         </>}
         {d.status === 'repairing' && <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'repaired')}>Repaired</button>}
         {d.status === 'listed' && <button type="button" disabled={busy} className={btn} onClick={() => onAct(d, 'sold', 'What did it sell for? (€)')}>Sold…</button>}

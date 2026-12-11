@@ -167,7 +167,16 @@ export function damageIn(text) {
 // are the cheapest, which made every market price too low. They only count as
 // demand (reservedCount).
 export function marketValue(comps, minComparables = 5) {
-  const priced = comps.filter(c => c.price > 0);
+  // One vote per seller per price: a shop listing the same phone ten times
+  // shouldn't outvote ten private sellers.
+  const seen = new Set();
+  const priced = comps.filter(c => {
+    if (!(c.price > 0)) return false;
+    const key = c.sellerId ? `${c.sellerId}|${c.price}` : null;
+    if (key && seen.has(key)) return false;
+    if (key) seen.add(key);
+    return true;
+  });
   if (priced.length < minComparables) return null;
   const rawMedian = median(priced.map(c => c.price));
   // Drop the junk tails (scam-cheap, fantasy-expensive) before the real median
@@ -179,13 +188,50 @@ export function marketValue(comps, minComparables = 5) {
   const q1 = prices[Math.floor(prices.length / 4)], q3 = prices[Math.floor(prices.length * 3 / 4)];
   const spread = askingMedian ? (q3 - q1) / askingMedian : 1;
   const confidence = kept.length >= 12 && spread < 0.3 ? 'high' : kept.length >= minComparables && spread < 0.5 ? 'medium' : 'low';
+  // Demand from turnover: for a model that sells fast, most live listings are
+  // recent (the older ones already sold); slow models pile up old listings.
+  // (Reserved listings can't be used for this — Wallapop search never returns them.)
+  const dated = kept.filter(c => c.listedAt);
+  const weekAgo = Date.now() - 7 * 86400000;
+  const demand = dated.length >= minComparables ? dated.filter(c => new Date(c.listedAt).getTime() > weekAgo).length / dated.length : null;
+  const liquidity = demand == null ? 'normal' : demand >= 0.6 ? 'fast' : demand >= 0.3 ? 'normal' : 'slow';
   return {
     market: Math.round(market),
-    // List a little under the market so it sells within about a week
+    // List a little under the market so it sells within about a week. Speed
+    // affects the ranking (dealScore), not the price.
     resale: round5(market * 0.97),
     comparables: kept.length,
     reservedCount: reserved.length,
     spread: Math.round(spread * 100) / 100,
     confidence,
+    demand: demand == null ? null : Math.round(demand * 100) / 100,
+    liquidity,
+    daysToSell: liquidity === 'fast' ? 4 : liquidity === 'normal' ? 9 : 18,
   };
+}
+
+// ─── What the description says about the seller ─────────────
+// "negociable" / "urge" → there's room to open lower; "precio fijo" → there isn't.
+export function negotiationCue(description) {
+  const t = String(description || '').toLowerCase();
+  if (/(precio\s+fijo|no\s+(se\s+)?negoci|no\s+acepto\s+ofertas|no\s+rebajo|precio\s+no\s+negociable|abstenerse\s+(regateos|ofertas))/.test(t)) return 'firm';
+  if (/(urge|urgente|me\s+mudo|mudanza|necesito\s+vender|hoy\s+mismo|liquido|liquidaci[oó]n)/.test(t)) return 'urgent';
+  if (/(negociable|acepto\s+ofertas|escucho\s+ofertas|abierto\s+a\s+ofertas|hablamos\s+el\s+precio)/.test(t)) return 'flexible';
+  return null;
+}
+
+// How far under asking to open, by cue
+export const OPENING_DISCOUNT = { firm: 0.03, flexible: 0.15, urgent: 0.15, default: 0.10 };
+
+// Condition from Wallapop's own rating → resale multiplier for a working unit
+export const CONDITION_FACTOR = { new: 1.03, as_good_as_new: 1.0, good: 0.97, fair: 0.88 };
+
+// One number to rank deals by: profit, adjusted for how fast it sells and how
+// much money it ties up. €80 on a phone that sells in 4 days beats €90 on a
+// laptop that sits for three weeks.
+export function dealScore({ expectedNet, buyPrice, daysToSell = 9, confidence = 'medium' }) {
+  const speed = 9 / Math.max(3, daysToSell);              // 1.0 at 9 days, >1 faster
+  const roi = buyPrice > 0 ? expectedNet / buyPrice : 0;   // profit per € tied up
+  const trust = confidence === 'high' ? 1.1 : confidence === 'low' ? 0.7 : 1;
+  return Math.round(expectedNet * Math.sqrt(speed) * (0.8 + Math.min(roi, 1)) * trust);
 }

@@ -8,8 +8,18 @@ import { processDecision } from '../actions.js';
 import { classify } from '../listings.js';
 import { must } from '../context.js';
 
-// Still the product it was valued as, under the current rules?
-const isGenuine = (l) => !isAccessoryListing(l.title) && !!l.model && classify(l.title).model === l.model;
+// Still the product it was valued as, under the current rules? (title AND
+// description: a flip must still read as a working unit)
+const isGenuine = (l, kind = 'flip') => {
+  if (isAccessoryListing(l.title) || !l.model) return false;
+  const c = classify(l.title, l.description);
+  return c.model === l.model && (kind === 'repair' || c.condition === 'working');
+};
+
+// Rank: the appraisal's deal score, with a boost for listings under an hour old —
+// on Wallapop the good ones go in minutes.
+const rank = (a) => (Number(a.score) || Number(a.expected_net) || 0) *
+  (a.listing?.listed_at && Date.now() - new Date(a.listing.listed_at).getTime() < 3600000 ? 1.25 : 1);
 
 const MAX_PENDING_OFFERS = 8;      // offers waiting on your desk at once
 const OFFER_TTL_HOURS = 24;        // an unanswered offer card expires (the listing has probably moved on)
@@ -43,11 +53,11 @@ export const closer = {
     // 2b. Re-check offers still on the desk with today's rules (titles that don't
     // actually name the product, accessories) and withdraw the ones that fail.
     const onDesk = must(await ctx.db.from('compusam_decisions')
-      .select('id, deal_id, deal:compusam_deals!inner(listing:compusam_listings!inner(id, title, model))')
+      .select('id, deal_id, kind, deal:compusam_deals!inner(kind, listing:compusam_listings!inner(id, title, description, model))')
       .eq('owner_id', owner).eq('status', 'pending').in('kind', ['buy', 'repair']), 'load desk') || [];
     for (const d of onDesk) {
       const l = d.deal?.listing;
-      if (!l || isGenuine(l)) continue;
+      if (!l || isGenuine(l, d.deal?.kind)) continue;
       must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true }).eq('id', d.id), 'withdraw');
       await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'not the product it was valued as' });
       await ctx.rejectListing(owner, l.id, 'not the product it was valued as (accessory or other model)');
@@ -79,7 +89,8 @@ export const closer = {
       const candidates = must(await ctx.db.from('compusam_appraisals')
         .select('*, listing:compusam_listings!inner(*)')
         .eq('owner_id', owner).eq('listing.status', 'shortlisted')
-        .order('expected_net', { ascending: false }).limit(room * 3), 'load shortlist') || [];
+        .order('score', { ascending: false, nullsFirst: false }).limit(room * 4), 'load shortlist') || [];
+      candidates.sort((a, b) => rank(b) - rank(a));
 
       // Sellers already contacted in the last 24 h
       const recent = must(await ctx.db.from('compusam_deals').select('listing:compusam_listings!inner(seller_id)')
@@ -89,7 +100,7 @@ export const closer = {
       for (const a of candidates) {
         if (proposed >= room) break;
         const l = a.listing;
-        if (!isGenuine(l)) {
+        if (!isGenuine(l, a.agent === 'fixer' ? 'repair' : 'flip')) {
           await ctx.rejectListing(owner, l.id, 'not the product it was valued as (accessory or other model)');
           continue;
         }

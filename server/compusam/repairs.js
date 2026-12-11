@@ -9,7 +9,10 @@
 const W = 'a-z0-9áéíóúüñ';
 const word = (s) => new RegExp(`(?:^|[^${W}])(?:${s})(?=$|[^${W}])`, 'i');
 
-const HARD = word('no enciende|no arranca|placa|logic ?board|mojad[oa]|agua|l[ií]quido|humedad|icloud|bloquead[oa]|mdm|gpu|chip|cortocircuito|no da imagen|bucle|reinicia');
+const HARD = word('no enciende|no arranca|placa|logic ?board|mojad[oa]|agua|l[ií]quido|humedad|icloud|bloquead[oa]|mdm|gpu|chip|cortocircuito|no da imagen|bucle|reinicia|face ?id no|sin face ?id');
+// Back glass / housing: on iPhones a slow, fiddly job — not an "easy fix" (this is
+// what sank the €300 iPhone 15 Pro: broken screen AND broken back)
+const BACK = /(parte\s+de\s+atr[aá]s|parte\s+trasera|trasera|tapa\s+trasera|cristal\s+trasero|carcasa)\s+(\S+\s+){0,2}(rot[oa]|rajad[oa]|partid[oa]|golpead[oa])|golpe\s+(por\s+)?(detr[aá]s|atr[aá]s)|cambio\s+de\s+(carcasa|tapa|trasera)/i;
 
 // partCost by model where it matters (screens), else a flat price.
 const IPHONE_SCREEN = [
@@ -37,6 +40,7 @@ export const CATALOG = [
 export function diagnose({ title, description, productType, model }) {
   const text = `${title || ''}\n${description || ''}`;
   if (HARD.test(text)) return { ok: false, reason: 'not an easy fix (board, liquid, lock or won’t power on)' };
+  if (productType === 'iphone' && BACK.test(text)) return { ok: false, reason: 'back glass or housing damaged — not an easy fix' };
   const options = CATALOG.filter(c => c.family === productType);
   if (options.length === 0) return { ok: false, reason: `no repair playbook for ${productType}` };
   // Title first (that's where sellers name the fault), then description

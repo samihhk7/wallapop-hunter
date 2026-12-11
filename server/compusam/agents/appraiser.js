@@ -1,76 +1,117 @@
 // APPRAISER — values every new WORKING listing against comparable units, works out
 // the offer and the most we'd pay, and shortlists the ones that clear the floor.
 // Broken listings go to the Fixer instead.
+//
+// Two stages, so the expensive one only runs on promising listings:
+//  1. From search data: distance, price vs market, how long it's been unsold, margin.
+//  2. From the item page: still available? exact storage (sharper price), Wallapop's
+//     condition rating, damage in the full description, battery health, seller
+//     reviews. Then the final offer, and a score to rank it on your desk.
 import { fetchWallapopItemPage, isAccessoryListing } from '../../wallapop.js';
-import { redFlag, damageIn } from '../valuation.js';
+import { redFlag, damageIn, negotiationCue, CONDITION_FACTOR, dealScore, round5 } from '../valuation.js';
 import { priceDeal } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
 import { valueListing, reclassify } from '../listings.js';
 import { must } from '../context.js';
 
 const BATCH = 20;
-// For a REPAIR the asking price is compared with a working unit, so the scam
-// check only applies when the listing is sold as working (extraCosts === 0).
-const SCAM_RATIO = 0.6;   // under this share of the market: skip
-const WARN_RATIO = 0.7;    // under this: only with a good condition rating and a seller with reviews
+const SCAM_RATIO = 0.6;      // under this share of the market: skip
+const WARN_RATIO = 0.7;      // under this: only with a good condition rating and a seller with reviews
 const GOOD = ['new', 'as_good_as_new', 'good'];
+const STALE_DAYS = 7;        // a bargain nobody bought in a week usually has a catch
+const HAS_STORAGE = ['iphone', 'ipad', 'steamdeck'];
+const BATTERY_JOB = { iphone: 25, ipad: 45, macbook: 55 };
+
+const reject = async (ctx, owner, listing, reason) => { await ctx.rejectListing(owner, listing.id, reason); return null; };
 
 // Shared with the Fixer: everything after "what is it worth".
 export async function shortlistIfProfitable(ctx, company, listing, { agent, value, extraCosts = 0, minNet, repair = null }) {
   const owner = company.owner_id;
+  const asking = Number(listing.price);
+  const notes = [];
+
+  // ── Stage 1: search data only ──
   const logistics = logisticsFor(listing, company);
-  if (logistics.mode === 'unreachable') {
-    await ctx.rejectListing(owner, listing.id, `${logistics.km ?? '?'} km away and the seller doesn't ship`);
-    return null;
-  }
-  // Far under the market is how scams and hidden faults look. Under half: skip.
-  // Under ~two thirds: keep it, but say so on the card.
-  const ratio = repair ? 1 : Number(listing.price) / value.market;
-  if (ratio < SCAM_RATIO) {
-    await ctx.rejectListing(owner, listing.id, `suspiciously cheap: €${listing.price} vs ~€${value.market} usual — likely a scam or hidden fault`);
-    return null;
-  }
-  const costs = company.sell_costs + (logistics.mode === 'pickup' ? company.pickup_cost : company.ship_buy_cost) + extraCosts;
-  const deal = priceDeal({ asking: Number(listing.price), resale: value.resale, costs, minNet, maxBuy: company.max_buy_price });
-  if (!deal.ok) {
-    await ctx.rejectListing(owner, listing.id, deal.reason);
-    return null;
+  if (logistics.mode === 'unreachable') return reject(ctx, owner, listing, `${logistics.km ?? '?'} km away and the seller doesn't ship`);
+
+  let ratio = repair ? 1 : asking / value.market;
+  if (ratio < SCAM_RATIO) return reject(ctx, owner, listing, `suspiciously cheap: €${asking} vs ~€${value.market} usual — likely a scam or hidden fault`);
+
+  const ageDays = listing.listed_at ? (Date.now() - new Date(listing.listed_at).getTime()) / 86400000 : 0;
+  if (!repair && ageDays > STALE_DAYS && ratio < 0.8) {
+    return reject(ctx, owner, listing, `unsold for ${Math.round(ageDays)} days at ${Math.round(ratio * 100)}% of market — there's usually a catch`);
   }
 
-  // Still available? (Search results lag; reserved items never show in search.)
+  const cue = negotiationCue(listing.description);
+  let costs = company.sell_costs + (logistics.mode === 'pickup' ? company.pickup_cost : company.ship_buy_cost) + extraCosts;
+  const first = priceDeal({ asking, resale: value.resale, costs, minNet, maxBuy: company.max_buy_price, cue });
+  if (!first.ok) return reject(ctx, owner, listing, first.reason);
+
+  // ── Stage 2: the item page ──
   const live = await fetchWallapopItemPage(listing.url).catch(() => null);
-  if (live?.notFound || live?.isSold || live?.isReserved) {
-    await ctx.rejectListing(owner, listing.id, 'already reserved or sold');
-    return null;
+  if (live?.notFound || live?.isSold || live?.isReserved) return reject(ctx, owner, listing, 'already reserved or sold');
+
+  if (live) {
+    // Exact storage → compare with the same storage only (a 256 GB iPhone isn't a 128 GB one)
+    if (live.storage && listing.model && HAS_STORAGE.includes(listing.product_type)) {
+      const variant = `${listing.model} ${live.storage}`;
+      if (listing.variant !== variant) {
+        must(await ctx.db.from('compusam_listings').update({ variant }).eq('id', listing.id), 'set variant');
+        const sharper = await valueListing(ctx, owner, { ...listing, variant });
+        if (sharper && sharper.label === variant && sharper.confidence !== 'low') {
+          value = sharper;
+          ratio = repair ? 1 : asking / sharper.market;
+          notes.push(`priced against ${live.storage} units only`);
+        }
+      }
+    }
   }
 
-  // The item page knows more than search: Wallapop's condition rating and the full
-  // description. A "working" title with "pantalla rota" inside goes to the Fixer.
+  let resale = value.resale;
   if (live && !repair) {
-    if (live.condition === 'has_given_it_all') {
-      await ctx.rejectListing(owner, listing.id, 'sold for parts (Wallapop condition)');
-      return null;
-    }
+    if (live.condition === 'has_given_it_all') return reject(ctx, owner, listing, 'sold for parts (Wallapop condition)');
     const dmg = damageIn(live.description || listing.description);
     if (dmg.broken) {
-      must(await ctx.db.from('compusam_listings').update({ condition: 'broken', status: 'new' }).eq('id', listing.id), 'route to fixer');
+      // A "working" title with "pantalla rota" inside: the Fixer's call
+      must(await ctx.db.from('compusam_listings').update({
+        condition: 'broken', status: 'new', description: (live.description || listing.description || '').slice(0, 2000),
+      }).eq('id', listing.id), 'route to fixer');
       return null;
     }
-    if (ratio < WARN_RATIO && !(GOOD.includes(live.condition) && live.sellerReviews >= 3)) {
-      await ctx.rejectListing(owner, listing.id, `too good to be true: ${Math.round(ratio * 100)}% of market, condition ${live.condition || '?'}, seller ${live.sellerReviews} reviews`);
-      return null;
+    // Wallapop's condition rating changes what it resells for
+    const factor = CONDITION_FACTOR[live.condition] ?? 1;
+    if (factor !== 1) resale = round5(resale * factor);
+    // Battery health: under 80% means a battery job before resale
+    const job = BATTERY_JOB[listing.product_type];
+    if (dmg.battery != null && job) {
+      if (dmg.battery < 80) { costs += job; notes.push(`battery ${dmg.battery}% — new battery ~€${job} included`); }
+      else if (dmg.battery < 85) { resale -= 10; notes.push(`battery ${dmg.battery}% — priced a little lower`); }
+      else notes.push(`battery ${dmg.battery}%`);
     }
   }
 
-  const notes = [
-    `${value.comparables} comparable listings${value.reservedCount ? `, ${value.reservedCount} already reserved` : ''}`,
-    logistics.mode === 'pickup' ? `pickup, ${logistics.km} km` : `shipping${logistics.km ? ` (${logistics.km} km away)` : ''}`,
-  ];
-  if (live?.conditionText) notes.push(`Wallapop: ${live.conditionText}`);
-  if (live) notes.push(`${live.views} views, ${live.likes} likes; seller ${live.sellerReviews} reviews (${live.sellerRating}/5)`);
-  if (ratio < WARN_RATIO) notes.unshift(`⚠ ${Math.round((1 - ratio) * 100)}% under the usual price — check it isn't locked or faulty before paying`);
-  if (live && live.sellerReviews === 0) notes.push('⚠ seller has no reviews');
+  if (live) {
+    // Seller trust, and the "too good to be true" gate
+    if (!repair && live.sellerReviews === 0 && ratio < 0.8) return reject(ctx, owner, listing, 'brand-new seller (no reviews) with a bargain price — too risky');
+    if (!repair && ratio < WARN_RATIO && !(GOOD.includes(live.condition) && live.sellerReviews >= 3)) {
+      return reject(ctx, owner, listing, `too good to be true: ${Math.round(ratio * 100)}% of market, condition ${live.condition || '?'}, seller ${live.sellerReviews} reviews`);
+    }
+    if (live.conditionText) notes.push(`Wallapop: ${live.conditionText}`);
+    notes.push(`${live.views} views, ${live.likes} likes; seller ${live.sellerReviews} reviews (${live.sellerRating}/5)`);
+  }
 
+  // Final numbers with everything known
+  const deal = priceDeal({ asking, resale, costs, minNet, maxBuy: company.max_buy_price, cue });
+  if (!deal.ok) return reject(ctx, owner, listing, deal.reason);
+
+  notes.unshift(
+    `${value.comparables} comparable listings · sells ${value.liquidity === 'fast' ? 'fast' : value.liquidity === 'slow' ? 'slowly' : 'normally'} (~${value.daysToSell} days)`,
+    logistics.mode === 'pickup' ? `pickup, ${logistics.km} km` : `shipping${logistics.km ? ` (${logistics.km} km away)` : ''}`,
+  );
+  if (cue) notes.push(cue === 'firm' ? 'seller says the price is fixed' : cue === 'urgent' ? 'seller is in a hurry — opening lower' : 'seller is open to offers — opening lower');
+  if (!repair && ratio < 0.75) notes.unshift(`⚠ ${Math.round((1 - ratio) * 100)}% under the usual price — check it isn't locked or faulty before paying`);
+
+  const score = dealScore({ expectedNet: deal.expectedNet, buyPrice: deal.offer, daysToSell: value.daysToSell, confidence: value.confidence });
   must(await ctx.db.from('compusam_appraisals').upsert({
     owner_id: owner,
     listing_id: listing.id,
@@ -78,20 +119,23 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
     comparables: value.comparables,
     comparable_label: value.label,
     market_price: value.market,
-    resale_price: value.resale,
+    resale_price: resale,
     offer_price: deal.offer,
     walk_away_price: deal.walkAway,
     costs,
     expected_net: deal.expectedNet,
     repair,
     confidence: value.confidence,
+    score,
+    liquidity: value.liquidity,
+    days_to_sell: value.daysToSell,
     notes,
   }, { onConflict: 'listing_id' }), 'save appraisal');
   must(await ctx.db.from('compusam_listings').update({ status: 'shortlisted' }).eq('id', listing.id), 'shortlist');
 
   const age = listing.listed_at ? Math.round((Date.now() - new Date(listing.listed_at).getTime()) / 60000) : null;
   await ctx.log(owner, agent,
-    `${agent === 'fixer' ? 'Repair' : 'Deal'}: “${listing.title}” asking €${listing.price}. Resells ~€${value.resale}; offer €${deal.offer} → +€${deal.expectedNet} net.` +
+    `${agent === 'fixer' ? 'Repair' : 'Deal'}: “${listing.title}” asking €${asking}. Resells ~€${resale}; offer €${deal.offer} → +€${deal.expectedNet} net (score ${score}).` +
     (age != null && age < 120 ? ` Spotted ${age} min after posting.` : ''),
     { listing_id: listing.id });
   return deal;

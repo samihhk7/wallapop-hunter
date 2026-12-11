@@ -61,9 +61,21 @@ Legend: `[x]` done · `[ ]` to do · **(you)** = needs you (an account, a sign-i
 - [x] **Team on:** Railway variable `COMPUSAM_ENABLED=true` (2026-12-10). First hour: 600+ listings seen, 26 shortlisted, 8 offers on the desk, no errors
 - [ ] **Telegram (you):** @BotFather → `/newbot` → put the token in Railway as `TELEGRAM_BOT_TOKEN` → send your bot `/start <code from HQ › Settings>`
 
+## Deal quality v2 (2026-12-11)
+- [x] Damage read from the description too ("pantalla rota", broken back, "no funciona", battery %), with negations ignored; red-flagged listings never count as comparables
+- [x] Appraiser stage 2 uses Wallapop's item page: condition rating ("fair" −12%, "for parts" out), exact storage, battery health (<80% → battery job costed), seller reviews
+- [x] Stricter scam rules: under 60% of market out; under 70% needs good condition + 3 reviews; new seller + bargain out; a bargain unsold for 7+ days out
+- [x] Prices from dedicated uncapped comparable searches (Scout's capped searches were cutting market prices off at the cap); one vote per seller per price
+- [x] Negotiation cues: "precio fijo" → no lowball; "urge"/"negociable" → open 15% under
+- [x] Deal score = profit × sell speed × money tied up × confidence; Closer ranks by it, fresh listings (<1 h) first
+- [x] Fixer rejects back-glass / housing jobs on iPhones
+- [x] Buttons say what happened: "I sent it", "Seller accepted / countered / said no", plus Undo
+- [x] All stored listings re-read with the current rules at every startup
+- [x] `supabase/migrations/2026-12-compusam-quality.sql` run (score, liquidity, days_to_sell)
+
 ## Phase 5 — Next
 - [ ] Your older Vault stock: 35 unsold items worth €6,581 (some marked MISSING). Selling it down counts toward the goal **(you)**
 - [ ] Check Fixer's part prices against your supplier (`server/compusam/repairs.js`) **(you)**
 - [ ] Claude reads descriptions and photos (battery health, scratches, iCloud hints) and writes the messages — needs an Anthropic API key **(you)**
-- [ ] Sending messages straight from your Wallapop profile — only if it's safe for the account (today: copy + open chat, you press send)
+- [ ] Sending stays manual (copy + open chat, you press send). Automated or bot-detection-evading sending from your profile is out — it breaks Wallapop's rules and risks the account
 - [ ] Ledger learns real part costs and real sale times from closed deals

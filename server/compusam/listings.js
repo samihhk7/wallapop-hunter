@@ -1,7 +1,7 @@
 // Turning Wallapop results into rows, and finding comparable listings to price
 // against. Shared by Scout, Appraiser and Fixer.
 import { scrapeWallapop } from '../wallapop.js';
-import { productTypeOf, modelAndVariant, isBroken, marketValue, damageIn } from './valuation.js';
+import { productTypeOf, modelAndVariant, isBroken, marketValue, damageIn, redFlag } from './valuation.js';
 import { must } from './context.js';
 
 const parsePrice = (p) => typeof p === 'number' ? p : parseFloat(String(p || '').replace(/[^0-9,.]/g, '').replace(',', '.')) || 0;
@@ -20,9 +20,11 @@ export function isServiceable(item) {
 // What the listing is comes from its TITLE (never the search that found it); its
 // condition from the title AND the description ("pantalla rota" is often only in
 // the description).
+// 'flagged' = locked, fake or a wanted ad: never a candidate, never a comparable.
 export function classify(title, description = '') {
   const type = productTypeOf(title);
   const { model, variant } = modelAndVariant(title, type);
+  if (redFlag(title, description)) return { product_type: type, model, variant, condition: 'flagged' };
   const broken = isBroken(title) || damageIn(description).broken;
   return { product_type: type, model, variant, condition: broken ? 'broken' : 'working' };
 }
@@ -83,7 +85,8 @@ export function listingRow(item, ownerId, { searchId = null, kind = 'flip' } = {
     model,
     variant,
     condition,
-    status: kind === 'comp' ? 'comp' : 'new',
+    status: kind === 'comp' ? 'comp' : condition === 'flagged' ? 'rejected' : 'new',
+    reject_reason: kind !== 'comp' && condition === 'flagged' ? redFlag(item.title, item.description) : null,
   };
 }
 
@@ -121,48 +124,48 @@ export async function saveListings(ctx, ownerId, rows) {
   return { inserted: fresh.length, known: known.size, dropped };
 }
 
-// Comparable WORKING units, seen in the last 21 days: same variant if there are
-// enough of them, else same model.
+const toComp = (r) => ({ price: Number(r.price), isReserved: r.is_reserved, sellerId: r.seller_id, listedAt: r.listed_at });
+
+// Comparable WORKING units for pricing. Only rows from the dedicated comparable
+// searches (kind = 'comp'), which have no price cap: Scout's own searches are
+// capped near the buying price, and using them as comparables cut every market
+// price off at that cap (~20–30% too low). Same variant if there are enough of
+// them, else same model.
 export async function loadComparables(ctx, ownerId, listing, minComparables = 5) {
   const since = new Date(Date.now() - 21 * 86400000).toISOString();
   const base = () => ctx.db.from('compusam_listings')
-    .select('price, is_reserved')
-    .eq('owner_id', ownerId).eq('condition', 'working').gt('price', 0)
+    .select('price, is_reserved, seller_id, listed_at')
+    .eq('owner_id', ownerId).eq('kind', 'comp').eq('condition', 'working').gt('price', 0)
     .gte('last_seen_at', since).neq('id', listing.id).limit(400);
   if (listing.variant) {
     const rows = must(await base().eq('variant', listing.variant), 'load variant comps') || [];
-    if (rows.length >= minComparables) return { label: listing.variant, comps: rows.map(r => ({ price: Number(r.price), isReserved: r.is_reserved })) };
+    if (rows.length >= minComparables) return { label: listing.variant, comps: rows.map(toComp) };
   }
   if (!listing.model) return { label: null, comps: [] };
   const rows = must(await base().eq('model', listing.model), 'load model comps') || [];
-  return { label: listing.model, comps: rows.map(r => ({ price: Number(r.price), isReserved: r.is_reserved })) };
+  return { label: listing.model, comps: rows.map(toComp) };
 }
 
-// Not enough comparables yet: run one search for the model and keep the results
-// as comparables. At most once per model every 6 hours.
+// Comparable searches: one uncapped search per model/variant (2 pages), at most
+// once a day per label — enough to keep prices current without hammering Wallapop.
 const compsFetchedAt = new Map();
-export async function fetchComparables(ctx, ownerId, listing) {
-  const label = listing.variant || listing.model;
+export async function fetchComparables(ctx, ownerId, label) {
   if (!label) return 0;
   const key = `${ownerId}|${label}`;
-  if (Date.now() - (compsFetchedAt.get(key) || 0) < 6 * 3600000) return 0;
+  if (Date.now() - (compsFetchedAt.get(key) || 0) < 24 * 3600000) return 0;
   compsFetchedAt.set(key, Date.now());
   const items = await scrapeWallapop({ keyword: label, maxPages: 2 });
-  const rows = items.filter(isServiceable).map(it => listingRow(it, ownerId, { kind: 'comp', keyword: label }));
+  const rows = items.filter(isServiceable).map(it => listingRow(it, ownerId, { kind: 'comp' }));
   const { inserted } = await saveListings(ctx, ownerId, rows);
-  return inserted;
+  return inserted + rows.length; // known rows were refreshed too
 }
 
-// Value a listing from comparables, fetching more once if needed.
+// Value a listing from comparables: refresh the comparable search for its
+// variant and model once a day, then price against the most specific group.
 export async function valueListing(ctx, ownerId, listing) {
-  let { label, comps } = await loadComparables(ctx, ownerId, listing);
-  let value = marketValue(comps);
-  if (!value) {
-    const added = await fetchComparables(ctx, ownerId, listing);
-    if (added > 0) {
-      ({ label, comps } = await loadComparables(ctx, ownerId, listing));
-      value = marketValue(comps);
-    }
-  }
+  if (listing.variant) await fetchComparables(ctx, ownerId, listing.variant);
+  if (listing.model) await fetchComparables(ctx, ownerId, listing.model);
+  const { label, comps } = await loadComparables(ctx, ownerId, listing);
+  const value = marketValue(comps);
   return value ? { ...value, label } : null;
 }
