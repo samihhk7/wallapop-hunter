@@ -29,6 +29,26 @@ let client = null;
 export const brainReady = () => !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 const getClient = () => (client ||= new Anthropic());
 
+// Is the key usable? A free call (model info), at most once an hour.
+// → { ok: true } | { ok: false, error }
+let lastCheck = null;
+export async function checkBrain() {
+  if (!brainReady()) return { ok: false, error: 'no ANTHROPIC_API_KEY on the server' };
+  if (lastCheck && Date.now() - lastCheck.at < 3600000) return lastCheck.result;
+  let result;
+  try {
+    await getClient().models.retrieve(MODEL);
+    result = { ok: true };
+  } catch (e) {
+    if (e instanceof Anthropic.AuthenticationError) result = { ok: false, error: 'the AI key was rejected: check ANTHROPIC_API_KEY in Railway' };
+    else if (e instanceof Anthropic.PermissionDeniedError) result = { ok: false, error: 'the AI key has no access to this model' };
+    else if (e instanceof Anthropic.NotFoundError) result = { ok: false, error: `model ${MODEL} not found` };
+    else return { ok: true, unchecked: true }; // network hiccup: don't raise an alarm, retry next run
+  }
+  lastCheck = { at: Date.now(), result };
+  return result;
+}
+
 export const ReplySchema = z.object({
   intent: z.enum([
     'accepts_our_price', 'counter_offer', 'declines', 'item_gone', 'buyer_offer', 'question',

@@ -10,7 +10,7 @@
 //     purchases the team didn't start.
 // Replies go out through the extension's send queue; replies and follow-ups are
 // unlimited, only new offers count towards the daily limit.
-import { brainReady, draftReply, AI_BUDGET_USD } from './brain.js';
+import { brainReady, draftReply, AI_BUDGET_USD, checkBrain } from './brain.js';
 import { shortName } from './negotiation.js';
 import { round5 } from './valuation.js';
 import { fetchWallapopItemPage } from '../wallapop.js';
@@ -202,6 +202,7 @@ export async function extensionHello(ctx, company, body = {}) {
 
 // ─── The employee ────────────────────────────────────────────
 const failures = new Map(); // conv hash → { n, until }
+const keyOk = new Map();    // owner → last AI key check result
 
 export const inbox = {
   name: 'inbox',
@@ -210,6 +211,20 @@ export const inbox = {
   async run(ctx, company) {
     const owner = company.owner_id;
     if (!company.inbox_autopilot) return { line: 'Off: you answer your chats yourself', stats: {} };
+
+    // Is the AI key good? (free check, hourly) Tell you once if it isn't.
+    const brain = brainReady() ? await checkBrain() : { ok: false };
+    if (brainReady() && brain.ok !== keyOk.get(owner)) {
+      if (!brain.ok) {
+        await ctx.log(owner, 'inbox', `⚠ AI replies are off: ${brain.error}. New chats come to you until it's fixed.`);
+        await ctx.telegram?.send(company, `⚠ AI replies are off: ${brain.error}. New chats come to you until it's fixed.`).catch(() => {});
+      } else if (keyOk.has(owner)) {
+        await ctx.log(owner, 'inbox', 'AI replies are working again.');
+      } else {
+        await ctx.log(owner, 'inbox', 'AI key checked: replies are on.');
+      }
+      keyOk.set(owner, brain.ok);
+    }
 
     // This month's AI spend lives in the employee's own stats (capped by AI_BUDGET_USD)
     const month = new Date().toISOString().slice(0, 7);
@@ -245,6 +260,7 @@ export const inbox = {
     const repliedToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('kind', 'chat').eq('send_status', 'sent').gte('sent_at', ctx.todayStartIso()));
     return {
       line: !brainReady() ? 'Reading chats; AI replies need ANTHROPIC_API_KEY on the server'
+        : !brain.ok ? `⚠ AI replies off: ${brain.error}`
         : spend.usd >= AI_BUDGET_USD ? `AI budget for this month used ($${AI_BUDGET_USD}); new chats come to you`
         : answered || followed ? `Answered ${answered} chat${answered === 1 ? '' : 's'}${followed ? `, ${followed} follow-up${followed === 1 ? '' : 's'}` : ''}`
         : yours ? `${yours} chat${yours === 1 ? '' : 's'} need${yours === 1 ? 's' : ''} you` : 'Inbox under control',
@@ -291,8 +307,9 @@ async function answerChat(ctx, company, conv, spend = null) {
     await toYou(ctx, company, conv, history, { reply: '', why: 'a buyer writing about an item that\'s already sold' });
     return markHandled(ctx, conv, history);
   }
-  if (!brainReady()) {
-    await toYou(ctx, company, conv, history, { reply: '', why: 'AI replies are off (no ANTHROPIC_API_KEY on the server)' });
+  const brain = brainReady() ? await checkBrain() : { ok: false, error: 'no ANTHROPIC_API_KEY on the server' };
+  if (!brain.ok) {
+    await toYou(ctx, company, conv, history, { reply: '', why: `AI replies are off (${brain.error})` });
     return markHandled(ctx, conv, history);
   }
   if (spend && spend.usd >= AI_BUDGET_USD) {
