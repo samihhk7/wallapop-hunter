@@ -166,6 +166,7 @@ export function isBroken(title) {
 // Listings the team must never buy, whatever the price.
 const RED_FLAGS = [
   [word('icloud|bloquead[oa]|cuenta google|frp|mdm|reportad[oa]|blacklist|lista negra'), 'locked or reported'],
+  [word('banead[oa]|baneo|ban\\s+psn|sin\\s+online'), 'banned from online play (resells far lower)'],
   [word('r[eé]plica|imitaci[oó]n|falso|clon|no es original|copia'), 'not genuine'],
   [word('solo caja|caja vac[ií]a|sin placa|carcasa vac[ií]a'), 'box or shell only'],
   [word('busco|compro|cambio por|se cambia'), 'wanted ad or swap'],

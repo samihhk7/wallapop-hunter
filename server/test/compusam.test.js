@@ -362,3 +362,8 @@ test('extension: a short inbox hiccup is not announced, a lasting one is (once)'
     assert.match(logs.at(-1), /reading your inbox again/);
   } finally { Date.now = realNow; }
 });
+
+test('a console banned from online play is never a candidate', () => {
+  assert.match(redFlag('PS5 SLIM DIGITAL 825GB BANEADA 14.1') || '', /banned/);
+  assert.equal(redFlag('PS5 Slim Digital 825GB como nueva'), null);
+});
