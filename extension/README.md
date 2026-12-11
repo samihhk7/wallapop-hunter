@@ -8,9 +8,15 @@ Lets the CompuSam team run your Wallapop inbox from this Chrome:
   below your floor), follows up when people go quiet, and sends you on Telegram
   only what it shouldn't decide alone.
 - **Sends the queue**: replies first, then new offers, one message at a time, at
-  least a minute apart. Nothing goes out during quiet hours; new offers stop at
-  your daily limit (HQ › Settings, default 30); replies and follow-ups are
-  unlimited.
+  least a minute apart. Nothing goes out during quiet hours (if you set any);
+  new offers stop at your daily limit (HQ › Settings, default 30); replies and
+  follow-ups are unlimited.
+- Each message opens in a **small window in the corner of your Chrome** for a few
+  seconds, then closes. It has to be on screen: Wallapop only draws its chat box
+  on screen, so sending from hidden tabs doesn't work. The window doesn't take
+  your keyboard. It won't send a message that's already in the chat.
+- Because of that, sending needs the screen on and unlocked. With the screen
+  locked, it keeps reading your inbox and holds the messages until you unlock.
 - Stops itself if Wallapop shows a CAPTCHA, a login page or anything unexpected.
 - Starts in **dry run**: opens the chat and fills the message without sending,
   so you can check it.
@@ -24,8 +30,8 @@ Lets the CompuSam team run your Wallapop inbox from this Chrome:
 
 ## First run
 1. Leave **Dry run** ticked, tick **Auto-send is on**, Save, then **Run now**.
-2. The popup shows "Inbox read at …". Anything waiting opens in a background
-   tab with the message filled in. Check it; the card comes back to your desk
+2. The popup shows "Inbox read at …". Anything waiting opens in a small window
+   with the message filled in. Check it; the card comes back to your desk
    (nothing was sent).
 3. Happy with it? Untick **Dry run** → Save. From then on the team sends for real,
    and new offers go out by themselves (HQ › Settings › Autopilot).

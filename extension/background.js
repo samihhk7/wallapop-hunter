@@ -4,7 +4,8 @@
 //  1. reads your Wallapop inbox (your own logged-in session in this Chrome) and
 //     hands new messages to CompuSam, whose team decides the replies;
 //  2. sends the next message in the queue — replies first, then new offers — by
-//     opening that chat in a background tab, putting the message in the box and
+//     opening that chat in a small window of its own (Wallapop only draws its chat
+//     box on screen, so a hidden tab doesn't work), putting the message in the box and
 //     pressing Send (in dry-run mode it only fills the box).
 //
 // Deliberately plain: one message at a time with a gap between them, nothing out
@@ -17,20 +18,36 @@ const INBOX_URL = 'https://api.wallapop.com/bff/messaging/inbox?page_size=30&max
 const CHAT_URL = 'https://es.wallapop.com/app/chat';
 const MIN_GAP_MS = 60_000;        // at least a minute between two messages
 const PAGE_TIMEOUT_MS = 45_000;
+const SEND_TIMEOUT_MS = 75_000;   // one message, start to finish; after that its window is closed
 
-chrome.runtime.onInstalled.addListener(async () => {
+chrome.runtime.onInstalled.addListener(async (details) => {
   const s = await chrome.storage.local.get(['dryRun', 'enabled', 'lastStatus']);
   // 1.2.0 switched itself off when Wallapop's 5-minute login pass ran out; that's
   // handled now, so undo that one kind of stop (any other stop stays as it is).
   const loginStop = /^Stopped: (your Wallapop session expired|not logged in to Wallapop)/.test(s.lastStatus || '');
   await chrome.storage.local.set({ dryRun: s.dryRun ?? true, enabled: loginStop || (s.enabled ?? false), busy: false, inboxError: null });
   if (loginStop) await log('Updated: Wallapop logins are renewed automatically now. Auto-send is back on.');
+  // Up to 1.2.1 messages were sent from hidden background tabs, which could get stuck
+  // half-loaded and still send later. Close those leftover chat tabs.
+  if (details?.reason === 'update' && /^1\.2\.[01]$/.test(details.previousVersion || '')) {
+    const stale = (await chrome.tabs.query({ url: 'https://es.wallapop.com/app/chat*' }))
+      .filter(t => !t.active && !t.pinned && /[?&](itemId|conversationId)=/.test(t.url || ''));
+    for (const t of stale) await chrome.tabs.remove(t.id).catch(() => {});
+    if (stale.length) await log(`Updated: closed ${stale.length} stuck background chat tab${stale.length > 1 ? 's' : ''} from the old version.`);
+  }
+  await closeLeftoverSendWindow();
   chrome.alarms.create('tick', { periodInMinutes: 1 });
 });
-chrome.runtime.onStartup.addListener(() => {
-  chrome.storage.local.set({ busy: false });
+chrome.runtime.onStartup.addListener(async () => {
+  await chrome.storage.local.set({ busy: false });
+  await closeLeftoverSendWindow();
   chrome.alarms.create('tick', { periodInMinutes: 1 });
 });
+
+async function closeLeftoverSendWindow() {
+  const { sendWindowId } = await chrome.storage.local.get('sendWindowId');
+  if (sendWindowId) await closeSendWindow(sendWindowId);
+}
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'tick') tick(); });
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.type === 'run-now') { tick(true).then(r => reply(r)); return true; }
@@ -184,6 +201,12 @@ async function tick(manual = false) {
     if (inboxError && (manual || inboxError !== s.inboxError)) await log(`Couldn't read your inbox (trying again every minute): ${inboxError}`);
     else if (!inboxError && s.inboxError) await log('Reading your inbox again.');
     if (!manual && Date.now() - (s.lastSentAt || 0) < MIN_GAP_MS) return;
+    // Locked screen: nothing is drawn, so Wallapop's chat box never appears. Keep
+    // reading the inbox (the team still drafts replies) and send once you're back.
+    if (await chrome.idle.queryState(300).catch(() => 'active') === 'locked') {
+      await chrome.storage.local.set({ lastStatus: 'Waiting: your screen is locked. Messages go out once it’s unlocked.' });
+      return null;
+    }
     return await sendNext(s, manual);
   } finally {
     await chrome.storage.local.set({ busy: false });
@@ -205,14 +228,20 @@ async function sendNext(s, manual) {
   }
 
   const url = job.openUrl || `https://es.wallapop.com/app/chat?itemId=${encodeURIComponent(job.itemId)}`;
-  let tab, result;
+  let win = null, result;
+  // Keeps Chrome from putting this worker to sleep mid-send (it did, and sends hung)
+  const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 15_000);
   try {
-    tab = await chrome.tabs.create({ url, active: false });
-    await waitForLoad(tab.id);
-    const [{ result: r }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: sendInPage, args: [job.message, dryRun] });
-    result = r || { ok: false, error: 'no answer from the page' };
+    win = await openSendWindow(url);
+    result = await withTimeout((async () => {
+      await waitForLoad(win.tabId);
+      const [{ result: r }] = await chrome.scripting.executeScript({ target: { tabId: win.tabId }, func: sendInPage, args: [job.message, dryRun] });
+      return r || { ok: false, error: 'no answer from the page' };
+    })(), SEND_TIMEOUT_MS, 'gave up after 75 seconds: the chat never finished loading');
   } catch (e) {
     result = { ok: false, error: e.message };
+  } finally {
+    clearInterval(keepAlive);
   }
 
   try { await api(`/api/compusam/ext/result/${job.id}`, s.key, { method: 'POST', body: JSON.stringify({ ...result, dryRun: result.ok && dryRun }) }); }
@@ -222,15 +251,44 @@ async function sendNext(s, manual) {
   if (result.ok && !dryRun) await chrome.storage.local.set({ lastSentAt: Date.now() });
   const what = job.kind === 'chat' ? 'reply' : 'offer';
   await log(result.ok
-    ? (dryRun ? `Dry run: filled the ${what} for “${job.title}” (not sent). The tab is left open for you to check.` : `Sent ${what} for “${job.title}”.`)
+    ? (result.already ? `Already in the chat, not sent again: the ${what} for “${job.title}”.`
+      : dryRun ? `Dry run: filled the ${what} for “${job.title}” (not sent). The window is left open for you to check.` : `Sent ${what} for “${job.title}”.`)
     : `Failed for “${job.title}”: ${result.error}${result.blocked ? ' — auto-send paused.' : ''}`);
 
-  // Dry run leaves the tab so you can see it; a real send closes it
-  if (tab?.id && result.ok && !dryRun) setTimeout(() => chrome.tabs.remove(tab.id).catch(() => {}), 4000);
+  // A dry run leaves its window so you can check it; otherwise it always closes
+  // (also on failure: a half-loaded chat left open could still send later).
+  if (win) {
+    if (dryRun && result.ok && !result.already) await chrome.storage.local.set({ sendWindowId: null });
+    else { if (result.ok) await new Promise(r => setTimeout(r, 2500)); await closeSendWindow(win.windowId); }
+  }
   return result;
 }
 
-function waitForLoad(tabId) {
+// Wallapop only draws its chat box on screen, and Chrome doesn't draw background
+// tabs, so sending from a hidden tab never found the box (and could hang). Each
+// message opens in a small window of its own, in the corner of your Chrome, that
+// stays visible without taking your keyboard, and closes again when it's done.
+async function openSendWindow(url) {
+  let pos = {};
+  try {
+    const w = await chrome.windows.getLastFocused();
+    if (w?.width) pos = { left: Math.max(0, w.left + w.width - 500), top: Math.max(0, w.top + w.height - 760) };
+  } catch { /* default position */ }
+  const win = await chrome.windows.create({ url, type: 'popup', focused: false, width: 480, height: 740, ...pos });
+  const tabId = win.tabs?.[0]?.id ?? (await chrome.tabs.query({ windowId: win.id }))[0]?.id;
+  await chrome.storage.local.set({ sendWindowId: win.id });
+  return { windowId: win.id, tabId };
+}
+
+async function closeSendWindow(windowId) {
+  await chrome.windows.remove(windowId).catch(() => {});
+  await chrome.storage.local.set({ sendWindowId: null });
+}
+
+const withTimeout = (p, ms, message) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms))]);
+
+async function waitForLoad(tabId) {
+  if ((await chrome.tabs.get(tabId).catch(() => null))?.status === 'complete') return;
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => { chrome.tabs.onUpdated.removeListener(on); reject(new Error('Wallapop took too long to load')); }, PAGE_TIMEOUT_MS);
     const on = (id, info) => {
@@ -255,6 +313,10 @@ async function sendInPage(message, dryRun) {
   }
   if (!box) return { ok: false, error: 'chat box not found (listing gone, or Wallapop changed its page)' };
   if (message.length > 300) return { ok: false, error: 'message longer than 300 characters' };
+  // Already in the chat (an earlier attempt got through without reporting back): don't send it twice
+  const probe = message.slice(0, 40);
+  await wait(800);
+  if ((document.body.innerText || '').includes(probe)) return { ok: true, already: true };
 
   box.focus();
   const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
@@ -269,7 +331,6 @@ async function sendInPage(message, dryRun) {
   if (dryRun) return { ok: true, dryRun: true };
 
   send.click();
-  const probe = message.slice(0, 40);
   for (let i = 0; i < 24; i++) {
     await wait(500);
     if (blocked()) return { ok: false, blocked: true, error: 'Wallapop asked for a human check after sending' };
