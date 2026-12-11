@@ -580,7 +580,7 @@ const FIELDS: { key: keyof Company; label: string; hint: string; step?: number }
   { key: 'sell_costs', label: 'Cost per resale (€)', hint: 'Cleaning, packaging, a listing bump' },
   { key: 'pickup_cost', label: 'Cost per pickup (€)', hint: 'Fuel / transport' },
   { key: 'ship_buy_cost', label: 'Cost when buying shipped (€)', hint: 'Shipping + buyer protection' },
-  { key: 'quiet_start_hour', label: 'Quiet hours start (0–23)', hint: 'No pings, except €100+ deals' },
+  { key: 'quiet_start_hour', label: 'Quiet hours start (0–23)', hint: 'Nothing is sent and no pings (except €100+ deals) between these hours. Same start and end = no quiet hours' },
   { key: 'quiet_end_hour', label: 'Quiet hours end (0–23)', hint: '' },
   { key: 'home_lat', label: 'Home latitude', hint: 'Where pickup runs start', step: 0.0001 },
   { key: 'home_lng', label: 'Home longitude', hint: '', step: 0.0001 },
@@ -659,7 +659,7 @@ function Settings({ company, searches, onSaved }: { company: Company; searches: 
 
         <div className="rounded-2xl bg-panel border border-line p-5 text-sm">
           <h2 className="font-display text-lg font-bold flex items-center gap-2"><Bot size={16} /> Auto-send (Chrome extension)</h2>
-          <p className="text-ink2 mt-2">The CompuSam extension reads your Wallapop inbox for the team and sends their replies and offers from your own logged-in Wallapop in Chrome, one at a time, outside quiet hours. It starts in dry-run mode (fills the message, doesn’t send).</p>
+          <p className="text-ink2 mt-2">The CompuSam extension reads your Wallapop inbox for the team and sends their replies and offers from your own logged-in Wallapop in Chrome, one at a time (outside quiet hours, if you set any). It starts in dry-run mode (fills the message, doesn’t send).</p>
           <div className="mt-3 text-xs text-inksoft">Extension key — paste it into the extension once:</div>
           <div className="mt-1 flex gap-2">
             <code className="flex-1 min-w-0 truncate rounded-lg bg-void border border-line2 px-3 py-2">{company.send_key ? `${company.send_key.slice(0, 6)}…${company.send_key.slice(-4)}` : '—'}</code>
