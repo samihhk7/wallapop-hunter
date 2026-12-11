@@ -10,7 +10,7 @@
 //     purchases the team didn't start.
 // Replies go out through the extension's send queue; replies and follow-ups are
 // unlimited, only new offers count towards the daily limit.
-import { brainReady, draftReply } from './brain.js';
+import { brainReady, draftReply, AI_BUDGET_USD } from './brain.js';
 import { shortName } from './negotiation.js';
 import { round5 } from './valuation.js';
 import { fetchWallapopItemPage } from '../wallapop.js';
@@ -176,6 +176,30 @@ export async function ingestInbox(ctx, company, payload) {
   return { ok: true, chats: convs.length, toAnswer: fresh };
 }
 
+// ─── The extension checks in every minute ───────────────────
+// body: { mode: 'live'|'dry', inbox: error message or null, paused: bool }
+// A problem reading your inbox is logged and sent to Telegram once (not every minute).
+const lastExtError = new Map(); // owner → last error (null = fine)
+export async function extensionHello(ctx, company, body = {}) {
+  const owner = company.owner_id;
+  must(await ctx.db.from('compusam_company').update({ ext_seen_at: new Date().toISOString(), ext_live: body.mode === 'live' }).eq('owner_id', owner), 'extension heartbeat');
+  const err = body.inbox ? String(body.inbox).slice(0, 200) : null;
+  const prev = lastExtError.has(owner) ? lastExtError.get(owner) : undefined;
+  if (err !== prev) {
+    lastExtError.set(owner, err);
+    if (err) {
+      const text = `⚠ The Chrome extension can't read your Wallapop inbox: ${err}.${body.paused ? ' It has paused itself: log in to Wallapop in that Chrome, then switch Auto-send back on.' : ''}`;
+      await ctx.log(owner, 'inbox', text);
+      await ctx.telegram?.send(company, text.replace(/&/g, '&amp;').replace(/</g, '&lt;')).catch(() => {});
+    } else if (prev) {
+      await ctx.log(owner, 'inbox', 'The Chrome extension is reading your inbox again.');
+    } else if (prev === undefined) {
+      await ctx.log(owner, 'inbox', `Chrome extension connected (${body.mode === 'live' ? 'sending for real' : 'dry run'}).`);
+    }
+  }
+  return { ok: true };
+}
+
 // ─── The employee ────────────────────────────────────────────
 const failures = new Map(); // conv hash → { n, until }
 
@@ -187,6 +211,11 @@ export const inbox = {
     const owner = company.owner_id;
     if (!company.inbox_autopilot) return { line: 'Off: you answer your chats yourself', stats: {} };
 
+    // This month's AI spend lives in the employee's own stats (capped by AI_BUDGET_USD)
+    const month = new Date().toISOString().slice(0, 7);
+    const prev = must(await ctx.db.from('compusam_agent_status').select('stats').eq('owner_id', owner).eq('agent', 'inbox').maybeSingle(), 'load inbox stats');
+    const spend = { month, usd: prev?.stats?.ai_month === month ? Number(prev.stats.ai_usd) || 0 : 0, base: prev?.stats || {} };
+
     const todo = must(await ctx.db.from('compusam_conversations').select('*')
       .eq('owner_id', owner).eq('needs_reply', true).eq('mode', 'auto')
       .order('last_in_at', { ascending: true }).limit(6), 'load chats to answer') || [];
@@ -195,7 +224,7 @@ export const inbox = {
       const f = failures.get(conv.hash);
       if (f && Date.now() < f.until) continue;
       try {
-        await answerChat(ctx, company, conv);
+        await answerChat(ctx, company, conv, spend);
         failures.delete(conv.hash);
         answered++;
       } catch (e) {
@@ -216,9 +245,10 @@ export const inbox = {
     const repliedToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('kind', 'chat').eq('send_status', 'sent').gte('sent_at', ctx.todayStartIso()));
     return {
       line: !brainReady() ? 'Reading chats; AI replies need ANTHROPIC_API_KEY on the server'
+        : spend.usd >= AI_BUDGET_USD ? `AI budget for this month used ($${AI_BUDGET_USD}); new chats come to you`
         : answered || followed ? `Answered ${answered} chat${answered === 1 ? '' : 's'}${followed ? `, ${followed} follow-up${followed === 1 ? '' : 's'}` : ''}`
         : yours ? `${yours} chat${yours === 1 ? '' : 's'} need${yours === 1 ? 's' : ''} you` : 'Inbox under control',
-      stats: { replied_today: repliedToday, needs_you: yours, active_chats: waitingOnThem },
+      stats: { replied_today: repliedToday, needs_you: yours, active_chats: waitingOnThem, ai_month: month, ai_usd: Math.round(spend.usd * 10000) / 10000, ai_budget_usd: AI_BUDGET_USD },
     };
   },
 };
@@ -244,7 +274,7 @@ const theirLatest = (history) => {
   return out.join(' / ').slice(0, 400);
 };
 
-async function answerChat(ctx, company, conv) {
+async function answerChat(ctx, company, conv, spend = null) {
   const owner = company.owner_id;
   const history = await historyOf(ctx, owner, conv.hash);
   const deal = conv.deal_id ? await ctx.deal(owner, conv.deal_id) : null;
@@ -265,6 +295,10 @@ async function answerChat(ctx, company, conv) {
     await toYou(ctx, company, conv, history, { reply: '', why: 'AI replies are off (no ANTHROPIC_API_KEY on the server)' });
     return markHandled(ctx, conv, history);
   }
+  if (spend && spend.usd >= AI_BUDGET_USD) {
+    await toYou(ctx, company, conv, history, { reply: '', why: `this month's AI budget ($${AI_BUDGET_USD}) is used up` });
+    return markHandled(ctx, conv, history);
+  }
 
   // Selling: read the listing once, so questions can be answered from it
   if (conv.is_mine && !conv.item_description && conv.item_slug) {
@@ -277,7 +311,13 @@ async function answerChat(ctx, company, conv) {
   }
 
   const facts = factsFor(company, conv, deal, listing);
-  const out = checkReply(await draftReply({ facts, history }), facts);
+  const drafted = await draftReply({ facts, history });
+  if (spend) {
+    // Save the spend straight away, so a crash later in this run can't lose it
+    spend.usd += drafted.cost;
+    await ctx.status(owner, 'inbox', { stats: { ...spend.base, ai_month: spend.month, ai_usd: Math.round(spend.usd * 10000) / 10000, ai_budget_usd: AI_BUDGET_USD } });
+  }
+  const out = checkReply(drafted.out, facts);
   const their = theirLatest(history);
 
   if (out.action === 'needs_you') {

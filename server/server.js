@@ -6,7 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { scrapeWallapop, fetchWallapopItemPage, isWallapopItemUrl } from './wallapop.js';
 import { createCompusam, startCompusam } from './compusam/index.js';
 import { answerDecision, dealAction, changeOffer, companyBySendKey, sendQueue, reportSend } from './compusam/actions.js';
-import { ingestInbox, takeOverChat, setOwnReply } from './compusam/inbox.js';
+import { ingestInbox, takeOverChat, setOwnReply, extensionHello } from './compusam/inbox.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -240,6 +240,12 @@ app.post('/api/compusam/ext/result/:id', extAuth, async (req, res) => {
   if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
   try { res.json(await reportSend(compusam, req.company, req.params.id, req.body || {})); }
   catch (e) { console.error('send report failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// The extension checks in every minute (and says if it can't read your inbox)
+app.post('/api/compusam/ext/hello', extAuth, async (req, res) => {
+  try { res.json(await extensionHello(compusam, req.company, req.body || {})); }
+  catch (e) { console.error('extension hello failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
 });
 
 // The extension hands over new messages from your Wallapop inbox

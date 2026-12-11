@@ -3,12 +3,25 @@
 // number it writes is checked against those limits afterwards (inbox.js), and
 // anything it shouldn't decide alone goes to you instead.
 //
-// Needs ANTHROPIC_API_KEY on the server. COMPUSAM_AI_MODEL picks the model.
+// Needs ANTHROPIC_API_KEY on the server. COMPUSAM_AI_MODEL picks the model
+// (default: the small, cheap one — about €1–2 a month for a busy inbox), and
+// COMPUSAM_AI_BUDGET_USD caps the monthly spend (default $5, under €5); past it,
+// new messages come to you instead.
 import Anthropic from '@anthropic-ai/sdk';
 import { z } from 'zod';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 
-const MODEL = process.env.COMPUSAM_AI_MODEL || 'claude-opus-5-5';
+const MODEL = process.env.COMPUSAM_AI_MODEL || 'claude-haiku-5-5';
+export const AI_BUDGET_USD = Number(process.env.COMPUSAM_AI_BUDGET_USD) || 5;
+
+// $ per million tokens (input, output) — Claude API list prices
+const PRICES = { 'claude-haiku-5-5': [0.10, 0.50], 'claude-sonnet-5-5': [2, 10], 'claude-opus-5-5': [4, 20] };
+export function costUsd(usage, model = MODEL) {
+  const [inp, out] = PRICES[model] || [4, 20];
+  const u = usage || {};
+  const input = (u.input_tokens || 0) + 1.25 * (u.cache_creation_input_tokens || 0) + 0.1 * (u.cache_read_input_tokens || 0);
+  return (input * inp + (u.output_tokens || 0) * out) / 1e6;
+}
 // Haiku has no server-side refusal fallback; the others do.
 const FALLBACKS = !/haiku/i.test(MODEL);
 
@@ -62,7 +75,7 @@ function transcript(history) {
 }
 
 // facts: { side, item, priceRules, extra } (strings, built in inbox.js)
-// → ReplySchema object, or { action: 'needs_you', note } when the model declined
+// → { out: ReplySchema object (or a needs_you stand-in when the model declined), cost: $ spent }
 export async function draftReply({ facts, history }) {
   const userText = [
     `SIDE: the owner is the ${facts.side === 'selling' ? 'SELLER (this is the owner\'s listing)' : 'BUYER (the owner wants to buy this)'}.`,
@@ -81,8 +94,9 @@ export async function draftReply({ facts, history }) {
     system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content: userText }],
   });
+  const cost = costUsd(response.usage, MODEL);
   if (response.stop_reason === 'refusal' || !response.parsed_output) {
-    return { action: 'needs_you', reply: '', note: 'The AI could not answer this one.', outcome: 'none', intent: 'other', their_price: null, our_price: null, agreed_price: null };
+    return { cost, out: { action: 'needs_you', reply: '', note: 'The AI could not answer this one.', outcome: 'none', intent: 'other', their_price: null, our_price: null, agreed_price: null } };
   }
-  return response.parsed_output;
+  return { cost, out: response.parsed_output };
 }

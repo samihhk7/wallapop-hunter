@@ -116,17 +116,26 @@ async function tick(manual = false) {
   if (s.busy && Date.now() - (s.busySince || 0) < 3 * 60_000) return;
   await chrome.storage.local.set({ busy: true, busySince: Date.now() });
   try {
+    let inboxError = null, blocked = false;
     try {
       const n = await syncInbox(s.key);
       if (n && manual) await log(`Inbox: handed ${n} updated chat${n === 1 ? '' : 's'} to the team.`);
     } catch (e) {
+      inboxError = e.message;
+      blocked = !!e.blocked;
       await chrome.storage.local.set({ inboxError: e.message });
-      if (e.blocked) {
-        await chrome.storage.local.set({ enabled: false });
-        return log(`Stopped: ${e.message}.`);
-      }
-      await log(`Couldn't read your inbox: ${e.message}`);
     }
+    // Check in, so HQ and Telegram know the extension is running (and about any problem)
+    try {
+      await api('/api/compusam/ext/hello', s.key, { method: 'POST', body: JSON.stringify({ mode: s.dryRun !== false ? 'dry' : 'live', inbox: inboxError, paused: blocked, version: chrome.runtime.getManifest().version }) });
+    } catch (e) {
+      return log(`Can't reach CompuSam: ${e.message}`);
+    }
+    if (blocked) {
+      await chrome.storage.local.set({ enabled: false });
+      return log(`Stopped: ${inboxError}.`);
+    }
+    if (inboxError) await log(`Couldn't read your inbox: ${inboxError}`);
     if (!manual && Date.now() - (s.lastSentAt || 0) < MIN_GAP_MS) return;
     return await sendNext(s, manual);
   } finally {

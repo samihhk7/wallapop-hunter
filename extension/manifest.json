@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CompuSam Auto-send",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Lets your CompuSam team run your Wallapop inbox from this Chrome: reads new messages and sends the replies and offers, one at a time.",
   "permissions": ["storage", "alarms", "tabs", "scripting", "cookies"],
   "host_permissions": [

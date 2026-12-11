@@ -286,3 +286,11 @@ test('inbox: follow-ups at 24 h and 48 h, then give up', () => {
   assert.equal(followUpDue({ ...sell, item_status: 'reserved' }, { now }), null);
   assert.match(nudgeMessage({ is_mine: false, item_title: 'iPhone 13 128GB' }, { offer_price: 210 }, 0), /210 €/);
 });
+
+test('inbox: AI cost per reply stays tiny on the default model', async () => {
+  const { costUsd, AI_BUDGET_USD } = await import('../compusam/brain.js');
+  const perReply = costUsd({ input_tokens: 2500, output_tokens: 600 });
+  assert.ok(perReply < 0.001, `a reply costs ${perReply} USD`);
+  assert.ok(AI_BUDGET_USD <= 5);
+  assert.ok(costUsd({ input_tokens: 2500, output_tokens: 600 }, 'claude-opus-5-5') > perReply * 20);
+});
