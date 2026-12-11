@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>CompuSam Auto-send</title>
+<style>
+  body { font: 13px/1.45 system-ui, sans-serif; width: 340px; margin: 0; padding: 14px; background: #17181f; color: #f3f3f6; }
+  h1 { font-size: 15px; margin: 0 0 10px; }
+  label { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+  input[type=password] { flex: 1; background: #1f212b; border: 1px solid #3a3d4d; border-radius: 6px; color: inherit; padding: 6px 8px; }
+  button { background: #7c6cf0; color: #17181f; border: 0; border-radius: 6px; padding: 7px 10px; font-weight: 700; cursor: pointer; }
+  button.secondary { background: transparent; color: #c7c9d6; border: 1px solid #3a3d4d; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .muted { color: #9497a8; font-size: 12px; }
+  .warn { color: #f5b14c; }
+  ol { padding-left: 16px; margin: 6px 0 0; max-height: 170px; overflow-y: auto; }
+  li { margin-bottom: 4px; color: #c7c9d6; }
+</style>
+</head>
+<body>
+  <h1>CompuSam Auto-send</h1>
+  <label>Key <input id="key" type="password" placeholder="Paste from HQ › Settings"></label>
+  <label><input id="enabled" type="checkbox"> Auto-send is on</label>
+  <label><input id="dryRun" type="checkbox"> Dry run (fill the message, don't send)</label>
+  <div id="note" class="muted"></div>
+  <div class="row">
+    <button id="save">Save</button>
+    <button id="run" class="secondary">Run now</button>
+  </div>
+  <p class="muted">Sends only what you mark “Auto-send” in Telegram or HQ, from this Chrome's Wallapop login, one at a time, never in quiet hours or past your daily limit. Keep Chrome open and logged in to Wallapop.</p>
+  <strong>Recent</strong>
+  <ol id="history"></ol>
+  <script src="popup.js"></script>
+</body>
+</html>

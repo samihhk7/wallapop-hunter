@@ -4,7 +4,7 @@
 // so you press send from your own profile.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, Check, Copy, ExternalLink, Pause, Play, RefreshCw, SkipForward, Trash2, Plus, Archive, Send, Pencil,
+  ArrowLeft, Check, Copy, ExternalLink, Pause, Play, RefreshCw, SkipForward, Trash2, Plus, Archive, Send, Pencil, Bot,
 } from 'lucide-react';
 import {
   loadHQ, answerDecision, dealAction, changeOffer, updateCompany, addSearch, updateSearch, deleteSearch,
@@ -75,7 +75,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
     try { await navigator.clipboard.writeText(text); setToast('Copied — paste it in the Wallapop chat'); } catch { setToast('Could not copy — select the text instead'); }
   };
 
-  const answer = async (d: Decision, a: 'approve' | 'skip') => {
+  const answer = async (d: Decision, a: 'approve' | 'skip' | 'autosend') => {
     setBusy(d.id);
     // Phase 1: you send messages from your own profile
     if (a === 'approve' && d.payload.message && ['buy', 'repair', 'reply', 'ship'].includes(d.kind)) {
@@ -85,6 +85,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
     const r = await answerDecision(d.id, a);
     setBusy(null);
     if (r.ok) setData(prev => prev ? { ...prev, decisions: prev.decisions.filter(x => x.id !== d.id) } : prev);
+    if (r.ok && a === 'autosend') setToast('Queued — your Chrome extension will send it');
     refresh();
   };
 
@@ -217,7 +218,7 @@ function GoalBar({ goal, profit, ledger, alive }: { goal: number; profit: number
 }
 
 // ─── Desk ───────────────────────────────────────────────────
-function Desk({ data, busy, onAnswer, onCopy, onOwnOffer }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: 'approve' | 'skip') => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
+function Desk({ data, busy, onAnswer, onCopy, onOwnOffer }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: 'approve' | 'skip' | 'autosend') => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
   return (
     <section className="flex flex-wrap gap-5 items-start">
       <div className="flex-[999_1_560px] min-w-0 flex flex-col gap-3">
@@ -273,7 +274,7 @@ function MessageBox({ label, text, onCopy }: { label: string; text?: string; onC
   );
 }
 
-function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; busy: boolean; onAnswer: (d: Decision, a: 'approve' | 'skip') => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
+function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; busy: boolean; onAnswer: (d: Decision, a: 'approve' | 'skip' | 'autosend') => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
   const p = d.payload ?? {};
   const n = p.numbers ?? {};
   const approveLabel = {
@@ -297,6 +298,9 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
           {d.summary && <div className="text-sm text-inksoft mt-0.5">{d.summary}</div>}
         </div>
       </div>
+      {d.send_status === 'failed' && d.send_error && (
+        <div className="rounded-lg border border-amber-700 bg-amber-950/40 p-3 text-sm text-amber-200">Auto-send didn’t work last time: {d.send_error}</div>
+      )}
       {(p.warnings ?? []).length > 0 && (
         <div className="rounded-lg border border-red-700 bg-red-950/40 p-3 text-sm text-red-200 flex flex-col gap-1">
           {(p.warnings ?? []).map(w => <div key={w}>{w}</div>)}
@@ -341,6 +345,11 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
         <button type="button" disabled={busy} onClick={() => onAnswer(d, 'skip')} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
           <SkipForward size={16} /> {d.kind === 'ship' ? 'Pick up instead' : 'Skip'}
         </button>
+        {['buy', 'repair', 'reply', 'ship'].includes(d.kind) && p.message && (
+          <button type="button" disabled={busy} onClick={() => onAnswer(d, 'autosend')} className="min-h-[44px] px-4 rounded-xl border border-accent text-accent-light hover:bg-accent/10 flex items-center gap-2 disabled:opacity-50">
+            <Bot size={16} /> Auto-send
+          </button>
+        )}
         {['buy', 'repair', 'reply'].includes(d.kind) && (
           <button type="button" disabled={busy} onClick={() => onOwnOffer(d)} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
             <Pencil size={16} /> Change offer
@@ -538,6 +547,17 @@ function Settings({ company, searches, onSaved }: { company: Company; searches: 
               <li>Open your new bot and send: <code className="text-accent-light">/start {company.telegram_link_code}</code></li>
             </ol>
           )}
+        </div>
+
+        <div className="rounded-2xl bg-panel border border-line p-5 text-sm">
+          <h2 className="font-display text-lg font-bold flex items-center gap-2"><Bot size={16} /> Auto-send (Chrome extension)</h2>
+          <p className="text-ink2 mt-2">The CompuSam extension sends the messages you mark “Auto-send”, from your own logged-in Wallapop in Chrome, one at a time, outside quiet hours and within your daily limit. It starts in dry-run mode (fills the message, doesn’t send).</p>
+          <div className="mt-3 text-xs text-inksoft">Extension key — paste it into the extension once:</div>
+          <div className="mt-1 flex gap-2">
+            <code className="flex-1 min-w-0 truncate rounded-lg bg-void border border-line2 px-3 py-2">{company.send_key ? `${company.send_key.slice(0, 6)}…${company.send_key.slice(-4)}` : '—'}</code>
+            <button type="button" onClick={async () => { if (company.send_key) { await navigator.clipboard.writeText(company.send_key); } }} className="min-h-[40px] px-3 rounded-lg border border-line2 hover:bg-line/50 flex items-center gap-1"><Copy size={14} /> Copy</button>
+            <button type="button" onClick={async () => { if (window.confirm('Make a new key? The extension stops working until you paste the new one.') && await updateCompany({ send_key: (crypto.randomUUID() + crypto.randomUUID()).replace(/-/g, '') })) onSaved(); }} className="min-h-[40px] px-3 rounded-lg border border-line2 hover:bg-line/50">New key</button>
+          </div>
         </div>
 
         <div className="rounded-2xl bg-panel border border-line p-5 text-sm">

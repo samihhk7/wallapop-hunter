@@ -30,6 +30,7 @@ export interface Company {
   quiet_end_hour: number;
   telegram_chat_id: string | null;
   telegram_link_code: string;
+  send_key?: string | null;
 }
 
 export interface Numbers { asking?: number; offer?: number; walk_away?: number; resale?: number; costs?: number; net?: number; comparables?: number; market?: number }
@@ -73,6 +74,8 @@ export interface Decision {
   expected_net: number | null;
   status: string;
   created_at: string;
+  send_status?: string | null;
+  send_error?: string | null;
 }
 
 export interface Deal {
@@ -173,7 +176,7 @@ async function callApi(path: string, body: unknown): Promise<{ ok: boolean; erro
   }
 }
 
-export const answerDecision = (id: string, answer: 'approve' | 'skip') =>
+export const answerDecision = (id: string, answer: 'approve' | 'skip' | 'autosend') =>
   callApi(`/api/compusam/decisions/${id}`, { answer });
 
 // Your own offer on a card — any amount, lower or higher than suggested

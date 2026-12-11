@@ -5,22 +5,89 @@ import { evaluateCounter, counterReplyMessage, shortName, firstOfferMessage, wit
 import { createVaultItemForDeal, proposeListing } from './agents/lister.js';
 import { must } from './context.js';
 
-const ANSWERS = { approve: 'approved', skip: 'skipped' };
+const ANSWERS = { approve: 'approved', skip: 'skipped', autosend: 'approved' };
+const SENDABLE = ['buy', 'repair', 'reply', 'ship'];
 
 export async function answerDecision(ctx, ownerId, decisionId, answer) {
   const status = ANSWERS[answer];
-  if (!status) return { ok: false, error: 'answer must be approve or skip' };
+  if (!status) return { ok: false, error: 'answer must be approve, autosend or skip' };
   const d = must(await ctx.db.from('compusam_decisions').select('*').eq('owner_id', ownerId).eq('id', decisionId).maybeSingle(), 'load decision');
   if (!d) return { ok: false, error: 'not found' };
   if (d.status !== 'pending') return { ok: false, error: `already ${d.status}` };
+  const autosend = answer === 'autosend';
+  if (autosend && !(SENDABLE.includes(d.kind) && d.payload?.message)) return { ok: false, error: 'this card has no message to send' };
   const updated = must(await ctx.db.from('compusam_decisions')
-    .update({ status, decided_at: new Date().toISOString() })
+    .update({ status, decided_at: new Date().toISOString(), ...(autosend ? { send_status: 'queued', send_error: null } : {}) })
     .eq('id', d.id).eq('status', 'pending').select().maybeSingle(), 'answer decision');
   if (!updated) return { ok: false, error: 'already answered' };
-  await processDecision(ctx, updated);
+  // Auto-send: the deal moves on only once your Chrome reports the message sent
+  if (!autosend) await processDecision(ctx, updated);
   const company = await ctx.company(ownerId);
-  await ctx.telegram?.markAnswered(company, d.id, status === 'approved' ? '✅ Done' : '⏭ Skipped');
+  await ctx.telegram?.markAnswered(company, d.id, autosend ? '🤖 Queued — your Chrome will send it' : status === 'approved' ? '✅ Done' : '⏭ Skipped');
   return { ok: true, decision: updated };
+}
+
+// ─── Auto-send (the CompuSam Chrome extension) ───────────────
+// The extension authenticates with the company's send_key (HQ › Settings), asks
+// for the next approved message, sends it from your logged-in Wallapop in your
+// own Chrome, and reports back. Nothing goes out during quiet hours or beyond
+// your daily message limit.
+
+export async function companyBySendKey(ctx, key) {
+  if (typeof key !== 'string' || key.length < 32) return null;
+  return must(await ctx.db.from('compusam_company').select('*').eq('send_key', key).maybeSingle(), 'company by key');
+}
+
+export async function sendQueue(ctx, company) {
+  const owner = company.owner_id;
+  const hour = ctx.madridHour();
+  const quiet = company.quiet_start_hour > company.quiet_end_hour
+    ? hour >= company.quiet_start_hour || hour < company.quiet_end_hour
+    : hour >= company.quiet_start_hour && hour < company.quiet_end_hour;
+  if (quiet) return { items: [], waiting: 'quiet hours' };
+  const sentToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('send_status', 'sent').gte('sent_at', ctx.todayStartIso()));
+  if (sentToday >= company.messages_per_day) return { items: [], waiting: `daily limit reached (${sentToday}/${company.messages_per_day})` };
+  const rows = must(await ctx.db.from('compusam_decisions')
+    .select('id, kind, title, payload, deal:compusam_deals!inner(listing:compusam_listings!inner(wallapop_id, url, title))')
+    .eq('owner_id', owner).eq('status', 'approved').eq('send_status', 'queued')
+    .order('decided_at', { ascending: true }).limit(3), 'load send queue') || [];
+  return {
+    items: rows.map(r => ({
+      id: r.id, kind: r.kind, title: r.deal?.listing?.title || r.title,
+      itemId: r.deal?.listing?.wallapop_id, url: r.deal?.listing?.url,
+      message: String(r.payload?.message || '').slice(0, 300),
+    })).filter(i => i.itemId && i.message),
+    sentToday, limit: company.messages_per_day,
+  };
+}
+
+// result: { ok, dryRun, error, blocked }
+export async function reportSend(ctx, company, decisionId, result = {}) {
+  const owner = company.owner_id;
+  const d = must(await ctx.db.from('compusam_decisions').select('*').eq('owner_id', owner).eq('id', decisionId).maybeSingle(), 'load decision');
+  if (!d || d.send_status !== 'queued') return { ok: false, error: 'not queued' };
+  const name = shortName(d.payload?.listing?.title || d.title);
+
+  if (result.ok && !result.dryRun) {
+    const updated = must(await ctx.db.from('compusam_decisions')
+      .update({ send_status: 'sent', sent_at: new Date().toISOString(), send_error: null }).eq('id', d.id).select().single(), 'mark sent');
+    await processDecision(ctx, updated);
+    await ctx.log(owner, 'closer', `🤖 Sent from your Wallapop: “${d.payload.message}” → ${name}.`, { deal_id: d.deal_id });
+    return { ok: true };
+  }
+
+  // Dry run or failure: the card goes back on your desk (and to Telegram)
+  must(await ctx.db.from('compusam_decisions').update({
+    status: 'pending', decided_at: null, notified: false,
+    send_status: result.ok ? 'dry_run' : 'failed',
+    send_error: result.ok ? null : String(result.error || 'unknown error').slice(0, 300),
+  }).eq('id', d.id), 'return card');
+  const text = result.ok
+    ? `🧪 Dry run OK for “${name}”: the chat opened and the message was filled in, but not sent. Turn dry run off in the extension to send for real.`
+    : `⚠ Auto-send failed for “${name}”: ${result.error || 'unknown error'}.${result.blocked ? ' Auto-send is paused — check Wallapop in Chrome.' : ''} The card is back so you can send it yourself or try again.`;
+  await ctx.log(owner, 'closer', text, { deal_id: d.deal_id });
+  await ctx.telegram?.send(company, text).catch(() => {});
+  return { ok: true };
 }
 
 // Your own offer on a card that hasn't been answered yet — any amount, lower or
@@ -63,6 +130,7 @@ export async function changeOffer(ctx, ownerId, decisionId, rawPrice) {
 // Acts on an answered decision. Idempotent: only runs once per decision.
 export async function processDecision(ctx, d) {
   if (d.processed) return;
+  if (d.send_status === 'queued') return; // waiting for your Chrome to send it
   const owner = d.owner_id;
   const approved = d.status === 'approved';
   const p = d.payload || {};

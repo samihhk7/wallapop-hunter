@@ -5,7 +5,7 @@ import pLimit from 'p-limit';
 import { createClient } from '@supabase/supabase-js';
 import { scrapeWallapop, fetchWallapopItemPage, isWallapopItemUrl } from './wallapop.js';
 import { createCompusam, startCompusam } from './compusam/index.js';
-import { answerDecision, dealAction, changeOffer } from './compusam/actions.js';
+import { answerDecision, dealAction, changeOffer, companyBySendKey, sendQueue, reportSend } from './compusam/actions.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -216,6 +216,29 @@ app.post('/api/compusam/decisions/:id', auth, async (req, res) => {
     console.error('decision failed:', e.message);
     res.status(500).json({ ok: false, error: e.message });
   }
+});
+
+// ── Auto-send: the CompuSam Chrome extension (authenticates with the send key) ──
+const extAuth = async (req, res, next) => {
+  try {
+    const company = await companyBySendKey(compusam, req.get('X-CompuSam-Key'));
+    if (!company) return res.status(401).json({ ok: false, error: 'unknown key — copy it again from HQ › Settings' });
+    req.company = company;
+    next();
+  } catch (e) {
+    res.status(503).json({ ok: false, error: e.message });
+  }
+};
+
+app.get('/api/compusam/ext/queue', extAuth, async (req, res) => {
+  try { res.json({ ok: true, ...(await sendQueue(compusam, req.company)) }); }
+  catch (e) { console.error('send queue failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
+});
+
+app.post('/api/compusam/ext/result/:id', extAuth, async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
+  try { res.json(await reportSend(compusam, req.company, req.params.id, req.body || {})); }
+  catch (e) { console.error('send report failed:', e.message); res.status(500).json({ ok: false, error: e.message }); }
 });
 
 // Your own offer on a card (any amount)

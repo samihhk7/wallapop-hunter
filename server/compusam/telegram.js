@@ -142,6 +142,7 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
     const rows = [];
     if (p.listing?.url && ['buy', 'repair', 'reply', 'ship'].includes(d.kind)) rows.push([{ text: '📨 Open listing in Wallapop', url: p.listing.url }]);
     rows.push([{ text: yes, callback_data: `d:${d.id}:a` }, { text: d.kind === 'ship' ? '🚗 Pick up instead' : '⏭ Skip', callback_data: `d:${d.id}:s` }]);
+    if (['buy', 'repair', 'reply', 'ship'].includes(d.kind) && p.message) rows.push([{ text: '🤖 Auto-send from my Chrome', callback_data: `d:${d.id}:q` }]);
     if (['buy', 'repair', 'reply'].includes(d.kind)) rows.push([{ text: '✏️ Change offer', callback_data: `o:${d.id}` }]);
     return rows;
   }
@@ -182,8 +183,9 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
     if (!company) return ack('This chat is not linked to CompuSam.');
     const [kind, id, what] = String(q.data || '').split(':');
     if (kind === 'd') {
-      const r = await answerDecision(ctx, company.owner_id, id, what === 'a' ? 'approve' : 'skip');
-      return ack(r.ok ? (what === 'a' ? 'Noted' : 'Skipped') : r.error);
+      const answer = what === 'a' ? 'approve' : what === 'q' ? 'autosend' : 'skip';
+      const r = await answerDecision(ctx, company.owner_id, id, answer);
+      return ack(r.ok ? ({ approve: 'Noted', autosend: 'Queued — your Chrome will send it', skip: 'Skipped' })[answer] : r.error);
     }
     if (kind === 'x') {
       const r = await dealAction(ctx, company.owner_id, id, what);

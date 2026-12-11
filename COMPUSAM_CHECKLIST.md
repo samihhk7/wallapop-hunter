@@ -79,5 +79,6 @@ Legend: `[x]` done · `[ ]` to do · **(you)** = needs you (an account, a sign-i
 - [ ] Your older Vault stock: 35 unsold items worth €6,581 (some marked MISSING). Selling it down counts toward the goal **(you)**
 - [ ] Check Fixer's part prices against your supplier (`server/compusam/repairs.js`) **(you)**
 - [ ] Claude reads descriptions and photos (battery health, scratches, iCloud hints) and writes the messages — needs an Anthropic API key **(you)**
-- [ ] Sending stays manual (copy + open chat, you press send). Automated or bot-detection-evading sending from your profile is out — it breaks Wallapop's rules and risks the account
+- [x] Auto-send Chrome extension (`extension/`): sends the messages you mark Auto-send from your own Chrome, one at a time, dry-run first; no stealth or CAPTCHA tricks — it stops instead. Migration `2026-12-compusam-autosend.sql` run
+- [ ] Install the extension and do a dry run (`extension/README.md`) **(you)**
 - [ ] Ledger learns real part costs and real sale times from closed deals
