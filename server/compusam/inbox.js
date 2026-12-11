@@ -178,24 +178,33 @@ export async function ingestInbox(ctx, company, payload) {
 
 // ─── The extension checks in every minute ───────────────────
 // body: { mode: 'live'|'dry', inbox: error message or null, paused: bool }
-// A problem reading your inbox is logged and sent to Telegram once (not every minute).
-const lastExtError = new Map(); // owner → last error (null = fine)
+// A problem reading your inbox is logged and sent to Telegram once, and only if it
+// lasts: Wallapop's 5-minute login pass sometimes lapses for a minute while it
+// renews, which isn't worth a message.
+const EXT_ERROR_GRACE_MS = 5 * 60000;
+const extState = new Map(); // owner → { err, since, announced }
 export async function extensionHello(ctx, company, body = {}) {
   const owner = company.owner_id;
   must(await ctx.db.from('compusam_company').update({ ext_seen_at: new Date().toISOString(), ext_live: body.mode === 'live' }).eq('owner_id', owner), 'extension heartbeat');
   const err = body.inbox ? String(body.inbox).slice(0, 200) : null;
-  const prev = lastExtError.has(owner) ? lastExtError.get(owner) : undefined;
-  if (err !== prev) {
-    lastExtError.set(owner, err);
-    if (err) {
-      const text = `⚠ The Chrome extension can't read your Wallapop inbox: ${err}.${body.paused ? ' It has paused itself: log in to Wallapop in that Chrome, then switch Auto-send back on.' : ' It tries again every minute, and you\'ll see here when it\'s back.'}`;
-      await ctx.log(owner, 'inbox', text);
-      await ctx.telegram?.send(company, text.replace(/&/g, '&amp;').replace(/</g, '&lt;')).catch(() => {});
-    } else if (prev) {
-      await ctx.log(owner, 'inbox', 'The Chrome extension is reading your inbox again.');
-    } else if (prev === undefined) {
-      await ctx.log(owner, 'inbox', `Chrome extension connected (${body.mode === 'live' ? 'sending for real' : 'dry run'}).`);
-    }
+  const prev = extState.get(owner);
+  if (!prev) {
+    extState.set(owner, { err, since: Date.now(), announced: false });
+    if (!err) await ctx.log(owner, 'inbox', `Chrome extension connected (${body.mode === 'live' ? 'sending for real' : 'dry run'}).`);
+    return { ok: true };
+  }
+  if (!err) {
+    if (prev.announced) await ctx.log(owner, 'inbox', 'The Chrome extension is reading your inbox again.');
+    extState.set(owner, { err: null, since: Date.now(), announced: false });
+    return { ok: true };
+  }
+  const since = prev.err ? prev.since : Date.now();   // when this run of problems began
+  const announce = !prev.announced && (body.paused || Date.now() - since >= EXT_ERROR_GRACE_MS);
+  extState.set(owner, { err, since, announced: prev.announced || announce });
+  if (announce) {
+    const text = `⚠ The Chrome extension can't read your Wallapop inbox: ${err}.${body.paused ? ' It has paused itself: log in to Wallapop in that Chrome, then switch Auto-send back on.' : ' It has been trying for 5 minutes and keeps trying every minute; you\'ll see here when it\'s back.'}`;
+    await ctx.log(owner, 'inbox', text);
+    await ctx.telegram?.send(company, text.replace(/&/g, '&amp;').replace(/</g, '&lt;')).catch(() => {});
   }
   return { ok: true };
 }

@@ -341,3 +341,24 @@ test('auto-send says why a queued message is waiting', () => {
   assert.match(queueWait({ ...company, ext_live: false }, { hour: 10, now }), /dry run/);
   assert.match(queueWait({ ...company, ext_seen_at: '2026-12-11T20:00:00Z' }, { hour: 10, now }), /isn't running/);
 });
+
+test('extension: a short inbox hiccup is not announced, a lasting one is (once)', async () => {
+  const { extensionHello } = await import('../compusam/inbox.js');
+  const logs = [], tg = [];
+  const db = { from: () => ({ update: () => ({ eq: async () => ({ data: null, error: null }) }) }) };
+  const ctx = { db, log: async (_o, _a, m) => { logs.push(m); }, telegram: { send: async (_c, m) => { tg.push(m); } } };
+  const company = { owner_id: 'test-hiccup' };
+  const realNow = Date.now; let t = Date.parse('2026-12-11T22:00:00Z'); Date.now = () => t;
+  try {
+    const hello = (inbox) => extensionHello(ctx, company, { mode: 'live', inbox });
+    await hello(null);                                   // connected
+    t += 60000; await hello('logged out');               // a 1-minute lapse while the pass renews
+    t += 60000; await hello(null);
+    assert.deepEqual(tg, [], 'no Telegram for a hiccup');
+    assert.equal(logs.length, 1, 'only "connected" logged');
+    for (let i = 0; i < 6; i++) { t += 60000; await hello('logged out'); }   // a real problem
+    assert.equal(tg.length, 1, 'announced once after 5 minutes');
+    t += 60000; await hello(null);
+    assert.match(logs.at(-1), /reading your inbox again/);
+  } finally { Date.now = realNow; }
+});
