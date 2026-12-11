@@ -53,15 +53,17 @@ export const closer = {
       await ctx.telegram?.markAnswered(company, d.id, '⌛ Expired');
     }
 
-    // 2b. Re-check offers on the desk AND waiting in the send queue with today's
+    // 2b. Re-check offers on the desk, and ones the AUTOPILOT queued, with today's
     // rules (titles that don't name the product, accessories, look-alikes such as
-    // a PlayStation Portal) and withdraw the ones that fail.
+    // a PlayStation Portal) and withdraw the ones that fail. An offer you queued
+    // yourself is your call and is left alone.
     const onDesk = must(await ctx.db.from('compusam_decisions')
-      .select('id, deal_id, kind, deal:compusam_deals!inner(kind, listing:compusam_listings!inner(id, title, description, model))')
+      .select('id, deal_id, kind, status, autopilot:payload->autopilot, deal:compusam_deals!inner(kind, listing:compusam_listings!inner(id, title, description, model))')
       .eq('owner_id', owner).in('kind', ['buy', 'repair'])
       .or('status.eq.pending,and(status.eq.approved,send_status.eq.queued)'), 'load desk') || [];
     for (const d of onDesk) {
       const l = d.deal?.listing;
+      if (d.status === 'approved' && d.autopilot !== true) continue;
       if (!l || isGenuine(l, d.deal?.kind)) continue;
       must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true, send_status: null }).eq('id', d.id), 'withdraw');
       await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'not the product it was valued as' });
@@ -148,22 +150,24 @@ export const closer = {
         }).select().single(), 'create deal');
         must(await ctx.db.from('compusam_listings').update({ status: 'proposed' }).eq('id', l.id), 'mark proposed');
         const message = firstOfferMessage({ id: l.id, title: l.title, offer: Number(a.offer_price), logistics: lg.mode, city: l.city, kind: kind === 'repair' ? 'repair' : 'flip' });
+        const payload = {
+          listing: { url: l.url, title: l.title, price: Number(l.price), image: l.image, city: l.city, listed_at: l.listed_at },
+          numbers: { asking: Number(l.price), offer: Number(a.offer_price), walk_away: Number(a.walk_away_price), resale: Number(a.resale_price), costs: Number(a.costs), net: Number(a.expected_net), comparables: a.comparables, market: Number(a.market_price) },
+          logistics: lg.mode, km: lg.km, repair: a.repair, confidence: a.confidence,
+          warnings,
+          message,
+        };
         const card = await ctx.decide(owner, {
           kind, agent: a.agent === 'fixer' ? 'fixer' : 'closer', dealId: deal.id,
           title: l.title,
           summary: (a.notes || []).join(' · '),
           expectedNet: a.expected_net,
           expiresAt: new Date(now.getTime() + OFFER_TTL_HOURS * 3600000).toISOString(),
-          payload: {
-            listing: { url: l.url, title: l.title, price: Number(l.price), image: l.image, city: l.city, listed_at: l.listed_at },
-            numbers: { asking: Number(l.price), offer: Number(a.offer_price), walk_away: Number(a.walk_away_price), resale: Number(a.resale_price), costs: Number(a.costs), net: Number(a.expected_net), comparables: a.comparables, market: Number(a.market_price) },
-            logistics: lg.mode, km: lg.km, repair: a.repair, confidence: a.confidence,
-            warnings,
-            message,
-          },
+          payload,
         });
         if (autopilot && !warnings.length) {
-          must(await ctx.db.from('compusam_decisions').update({ status: 'approved', decided_at: new Date().toISOString(), send_status: 'queued', notified: true })
+          // Marked as the autopilot's, so later rule changes may withdraw it (never one you queued yourself)
+          must(await ctx.db.from('compusam_decisions').update({ status: 'approved', decided_at: new Date().toISOString(), send_status: 'queued', notified: true, payload: { ...payload, autopilot: true } })
             .eq('id', card.id), 'queue autopilot offer');
           autoQueued++;
         }
