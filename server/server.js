@@ -5,7 +5,7 @@ import pLimit from 'p-limit';
 import { createClient } from '@supabase/supabase-js';
 import { scrapeWallapop, fetchWallapopItemPage, isWallapopItemUrl } from './wallapop.js';
 import { createCompusam, startCompusam } from './compusam/index.js';
-import { answerDecision, dealAction } from './compusam/actions.js';
+import { answerDecision, dealAction, changeOffer } from './compusam/actions.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -214,6 +214,18 @@ app.post('/api/compusam/decisions/:id', auth, async (req, res) => {
     res.status(r.ok ? 200 : 400).json(r);
   } catch (e) {
     console.error('decision failed:', e.message);
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+// Your own offer on a card (any amount)
+app.post('/api/compusam/decisions/:id/offer', auth, async (req, res) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ ok: false, error: 'bad id' });
+  try {
+    const r = await changeOffer(compusam, req.userId, req.params.id, req.body?.price);
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) {
+    console.error('change offer failed:', e.message);
     res.status(500).json({ ok: false, error: e.message });
   }
 });

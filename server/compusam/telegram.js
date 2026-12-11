@@ -6,7 +6,7 @@
 //  - /status, /pause <agent>, /resume <agent>, /goal <€>, /help.
 // Link it once from HQ › Settings: send the bot  /start <your code>.
 // Only the linked chat can act; everything else is ignored.
-import { answerDecision, dealAction } from './actions.js';
+import { answerDecision, dealAction, changeOffer } from './actions.js';
 import { ledgerSnapshot, summaryText } from './agents/ledger.js';
 import { shortName } from './negotiation.js';
 import { must } from './context.js';
@@ -47,6 +47,16 @@ export function createTelegram(token, { appUrl = '' } = {}) {
     },
 
     // Replace a decision's buttons with its outcome
+    // Re-draw a card after you changed its offer
+    async refreshDecision(company, d) {
+      if (!company?.telegram_chat_id || !d?.telegram_message_id) return;
+      await api('editMessageText', {
+        chat_id: company.telegram_chat_id, message_id: d.telegram_message_id,
+        text: decisionText(d), parse_mode: 'HTML', disable_web_page_preview: true,
+        reply_markup: { inline_keyboard: decisionButtons(d) },
+      }).catch(e => console.error('[telegram] refresh failed:', e.message));
+    },
+
     async markAnswered(company, decisionId, label) {
       if (!company?.telegram_chat_id || !ctx) return;
       const d = must(await ctx.db.from('compusam_decisions').select('telegram_message_id').eq('id', decisionId).maybeSingle(), 'load decision');
@@ -100,6 +110,8 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
       buy: '🛒 BUY', repair: '🔧 REPAIR', reply: '💬 REPLY', pickup_run: '🚗 PICKUP RUN', ship: '📮 SHIP', list: '🏷 LIST', reprice: '📉 REPRICE',
     }[d.kind] || d.kind.toUpperCase();
     const lines = [`<b>${head}</b> · from ${esc(d.agent[0].toUpperCase() + d.agent.slice(1))}`, `<b>${esc(d.title)}</b>`];
+    for (const w of p.warnings || []) lines.push(`<b>${esc(w)}</b>`);
+    if (p.custom_offer) lines.push(`✏️ Your own offer: ${euro(p.numbers?.offer)}${p.numbers?.offer > p.numbers?.walk_away ? ` (above the suggested max of ${euro(p.numbers?.walk_away)})` : ''}`);
     if (d.kind === 'buy' || d.kind === 'repair') {
       lines.push(`Asking ${euro(n.asking)} · offer ${euro(n.offer)} · resells ${euro(n.resale)}`);
       lines.push(`<b>+${euro(n.net)} net</b> · ${p.logistics === 'pickup' ? `pickup, ${p.km} km` : 'shipping'} · ${n.comparables} comps`);
@@ -130,6 +142,7 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
     const rows = [];
     if (p.listing?.url && ['buy', 'repair', 'reply', 'ship'].includes(d.kind)) rows.push([{ text: '📨 Open listing in Wallapop', url: p.listing.url }]);
     rows.push([{ text: yes, callback_data: `d:${d.id}:a` }, { text: d.kind === 'ship' ? '🚗 Pick up instead' : '⏭ Skip', callback_data: `d:${d.id}:s` }]);
+    if (['buy', 'repair', 'reply'].includes(d.kind)) rows.push([{ text: '✏️ Change offer', callback_data: `o:${d.id}` }]);
     return rows;
   }
 
@@ -177,6 +190,15 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
       if (r.ok) await api('editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [[{ text: `✔ ${what}`, callback_data: 'noop' }]] } }).catch(() => {});
       return ack(r.ok ? 'Done' : r.error);
     }
+    if (kind === 'o') {
+      const d = must(await ctx.db.from('compusam_decisions').select('payload, kind, status').eq('owner_id', company.owner_id).eq('id', id).maybeSingle(), 'load decision');
+      if (!d || d.status !== 'pending') return ack('That card is already answered');
+      const n = d.payload?.numbers || {};
+      const hint = d.kind === 'reply' ? `They asked ${euro(d.payload?.their_price)}.` : `Suggested ${euro(n.offer)}, most the team would pay ${euro(n.walk_away)}, resells ~${euro(n.resale)}.`;
+      const m = await api('sendMessage', { chat_id: chatId, text: `How much do you want to offer? ${hint} Reply with the amount in € — any amount, lower or higher.`, reply_markup: { force_reply: true, input_field_placeholder: 'e.g. 240' } });
+      pricePrompts.set(m.message_id, { ownerId: company.owner_id, decisionId: id, action: 'offer', chatId, at: Date.now() });
+      return ack();
+    }
     if (kind === 'p') {
       const question = { counter: 'What price did they ask for?', bought: 'How much did you pay?', sold: 'What did it sell for?' }[what] || 'Price?';
       const m = await api('sendMessage', { chat_id: chatId, text: `${question} Reply with the amount in €.`, reply_markup: { force_reply: true, input_field_placeholder: 'e.g. 150' } });
@@ -209,6 +231,10 @@ When the seller <b>replies in Wallapop</b>, tell me what they said:`,
     const amount = text.match(/^€?\s*(\d+(?:[.,]\d+)?)\s*€?$/);
     if (prompt && amount) {
       for (const [k, v] of pricePrompts) if (v === prompt) pricePrompts.delete(k);
+      if (prompt.action === 'offer') {
+        const r = await changeOffer(ctx, prompt.ownerId, prompt.decisionId, amount[1]);
+        return api('sendMessage', { chat_id: chatId, text: r.ok ? `✏️ Offer set to €${Math.round(Number(amount[1].replace(',', '.')))} (≈ ${r.expectedNet >= 0 ? '+' : ''}€${r.expectedNet} net). The card above has your new price and message.` : `Couldn’t change it: ${r.error}` });
+      }
       const r = await dealAction(ctx, prompt.ownerId, prompt.dealId, prompt.action, amount[1]);
       const done = { counter: 'Closer is working out a reply — it’ll appear as a new card.', bought: 'Filed in the Vault. Lister is writing the listing.', sold: `Sold${r.profit != null ? ` — +€${r.profit}` : ''} 🎉` }[prompt.action];
       return api('sendMessage', { chat_id: chatId, text: r.ok ? done : `Couldn’t save that: ${r.error}` });

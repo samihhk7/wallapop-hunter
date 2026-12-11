@@ -58,6 +58,8 @@ export interface DecisionPayload {
   action?: string;
   their_price?: number;
   expected_net?: number;
+  warnings?: string[];
+  custom_offer?: boolean;
 }
 
 export interface Decision {
@@ -173,6 +175,10 @@ async function callApi(path: string, body: unknown): Promise<{ ok: boolean; erro
 
 export const answerDecision = (id: string, answer: 'approve' | 'skip') =>
   callApi(`/api/compusam/decisions/${id}`, { answer });
+
+// Your own offer on a card — any amount, lower or higher than suggested
+export const changeOffer = (id: string, price: number) =>
+  callApi(`/api/compusam/decisions/${id}/offer`, { price });
 
 export const dealAction = (id: string, action: string, price?: number) =>
   callApi(`/api/compusam/deals/${id}`, { action, price });

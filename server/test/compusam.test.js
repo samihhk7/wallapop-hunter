@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { productTypeOf, modelAndVariant, isBroken, redFlag, marketValue, damageIn, negotiationCue, dealScore } from '../compusam/valuation.js';
 import { diagnose } from '../compusam/repairs.js';
-import { priceDeal, evaluateCounter, firstOfferMessage, shortName } from '../compusam/negotiation.js';
+import { priceDeal, evaluateCounter, firstOfferMessage, shortName, withOwnOffer } from '../compusam/negotiation.js';
 import { haversineKm, logisticsFor, planRun, nextPickupSlot } from '../compusam/routing.js';
 import { monthSummary, parseVaultDate, bestProducts, averageNet } from '../compusam/money.js';
 import { isAccessoryListing } from '../wallapop.js';
@@ -88,6 +88,18 @@ test('deal score prefers fast-selling, capital-light deals', () => {
   const phone = dealScore({ expectedNet: 80, buyPrice: 250, daysToSell: 4, confidence: 'high' });
   const laptop = dealScore({ expectedNet: 90, buyPrice: 400, daysToSell: 18, confidence: 'medium' });
   assert.ok(phone > laptop, `phone ${phone} should beat laptop ${laptop}`);
+});
+
+test('your own offer recalculates the profit, lower or higher than suggested', () => {
+  const n = { asking: 320, offer: 290, walk_away: 305, resale: 375, costs: 17, net: 68 };
+  const lower = withOwnOffer(n, 250);
+  assert.equal(lower.offer, 250);
+  assert.equal(lower.net, 108);
+  assert.equal(lower.aboveMax, false);
+  const higher = withOwnOffer(n, 320);
+  assert.equal(higher.net, 38);
+  assert.equal(higher.aboveMax, true, 'allowed, but flagged as above the suggested max');
+  assert.equal(n.offer, 290, 'does not change the original numbers');
 });
 
 test('broken and red-flag listings', () => {

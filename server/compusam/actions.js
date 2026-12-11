@@ -1,7 +1,7 @@
 // What happens when you answer something — from the HQ desk or from Telegram.
 // Both go through these functions, which check ownership themselves (the agents'
 // database client bypasses row-level security).
-import { evaluateCounter, counterReplyMessage, shortName } from './negotiation.js';
+import { evaluateCounter, counterReplyMessage, shortName, firstOfferMessage, withOwnOffer } from './negotiation.js';
 import { createVaultItemForDeal, proposeListing } from './agents/lister.js';
 import { must } from './context.js';
 
@@ -21,6 +21,43 @@ export async function answerDecision(ctx, ownerId, decisionId, answer) {
   const company = await ctx.company(ownerId);
   await ctx.telegram?.markAnswered(company, d.id, status === 'approved' ? '✅ Done' : '⏭ Skipped');
   return { ok: true, decision: updated };
+}
+
+// Your own offer on a card that hasn't been answered yet — any amount, lower or
+// higher than the team suggested. Recalculates the profit and rewrites the
+// Spanish message with your price; the Telegram card updates in place.
+export async function changeOffer(ctx, ownerId, decisionId, rawPrice) {
+  const price = Math.round(Number(String(rawPrice ?? '').replace(',', '.').replace(/[^0-9.]/g, '')));
+  if (!(price > 0)) return { ok: false, error: 'a price is needed' };
+  const d = must(await ctx.db.from('compusam_decisions').select('*').eq('owner_id', ownerId).eq('id', decisionId).maybeSingle(), 'load decision');
+  if (!d) return { ok: false, error: 'not found' };
+  if (d.status !== 'pending') return { ok: false, error: `already ${d.status}` };
+  if (!['buy', 'repair', 'reply'].includes(d.kind) || !d.deal_id) return { ok: false, error: 'this card has no offer to change' };
+
+  const deal = await ctx.deal(ownerId, d.deal_id);
+  const l = deal ? await ctx.listing(ownerId, deal.listing_id) : null;
+  const p = { ...(d.payload || {}), custom_offer: true };
+  let expectedNet, title = d.title;
+
+  if (d.kind === 'reply') {
+    const appraisal = must(await ctx.db.from('compusam_appraisals').select('costs').eq('listing_id', deal.listing_id).maybeSingle(), 'load appraisal');
+    expectedNet = Math.round(Number(deal.resale_price) - (Number(appraisal?.costs) || 0) - price);
+    const action = p.their_price != null && price >= Number(p.their_price) ? 'accept' : 'counter';
+    Object.assign(p, { price, action, expected_net: expectedNet, message: counterReplyMessage({ id: `${d.id}${price}`, action, price }) });
+    title = `${action === 'accept' ? 'Accept' : 'Counter at'} €${price}: ${shortName(l?.title)}`;
+  } else {
+    p.numbers = withOwnOffer(p.numbers || {}, price);
+    expectedNet = p.numbers.net;
+    p.message = firstOfferMessage({ id: l?.id || d.id, title: l?.title || d.title, offer: price, logistics: p.logistics, city: l?.city, kind: d.kind === 'repair' ? 'repair' : 'flip' });
+    await ctx.updateDeal(ownerId, d.deal_id, { offer_price: price, expected_net: expectedNet });
+  }
+
+  const updated = must(await ctx.db.from('compusam_decisions')
+    .update({ payload: p, expected_net: expectedNet, title }).eq('id', d.id).eq('status', 'pending').select().maybeSingle(), 'save own offer');
+  if (!updated) return { ok: false, error: 'already answered' };
+  await ctx.log(ownerId, 'closer', `You set your own offer: €${price} for “${shortName(l?.title || d.title)}” (≈ ${expectedNet >= 0 ? '+' : ''}€${expectedNet} net).`, { deal_id: d.deal_id });
+  await ctx.telegram?.refreshDecision(await ctx.company(ownerId), updated);
+  return { ok: true, decision: updated, expectedNet };
 }
 
 // Acts on an answered decision. Idempotent: only runs once per decision.

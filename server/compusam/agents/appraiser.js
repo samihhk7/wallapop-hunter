@@ -15,8 +15,11 @@ import { valueListing, reclassify } from '../listings.js';
 import { must } from '../context.js';
 
 const BATCH = 20;
-const SCAM_RATIO = 0.6;      // under this share of the market: skip
-const WARN_RATIO = 0.7;      // under this: only with a good condition rating and a seller with reviews
+// Risk rules FLAG, they don't reject (your call: "you never know"). Flagged deals
+// show ⚠ HIGH RISK on the card and rank lower, so clean deals come first.
+const SCAM_RATIO = 0.6;      // under this share of the market: high risk
+const WARN_RATIO = 0.7;      // under this, without a good condition rating and a seller with reviews: high risk
+const RISK_SCORE_FACTOR = 0.6;
 const GOOD = ['new', 'as_good_as_new', 'good'];
 const STALE_DAYS = 7;        // a bargain nobody bought in a week usually has a catch
 const HAS_STORAGE = ['iphone', 'ipad', 'steamdeck'];
@@ -29,13 +32,14 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
   const owner = company.owner_id;
   const asking = Number(listing.price);
   const notes = [];
+  const risks = [];
 
   // ── Stage 1: search data only ──
   const logistics = logisticsFor(listing, company);
   if (logistics.mode === 'unreachable') return reject(ctx, owner, listing, `${logistics.km ?? '?'} km away and the seller doesn't ship`);
 
   let ratio = repair ? 1 : asking / value.market;
-  if (ratio < SCAM_RATIO) return reject(ctx, owner, listing, `suspiciously cheap: €${asking} vs ~€${value.market} usual — likely a scam or hidden fault`);
+  if (ratio < SCAM_RATIO) risks.push(`only ${Math.round(ratio * 100)}% of the usual price (~€${value.market}) — could be a scam or a hidden fault`);
 
   const ageDays = listing.listed_at ? (Date.now() - new Date(listing.listed_at).getTime()) / 86400000 : 0;
   if (!repair && ageDays > STALE_DAYS && ratio < 0.8) {
@@ -92,9 +96,9 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
 
   if (live) {
     // Seller trust, and the "too good to be true" gate
-    if (!repair && live.sellerReviews === 0 && ratio < 0.8) return reject(ctx, owner, listing, 'brand-new seller (no reviews) with a bargain price — too risky');
-    if (!repair && ratio < WARN_RATIO && !(GOOD.includes(live.condition) && live.sellerReviews >= 3)) {
-      return reject(ctx, owner, listing, `too good to be true: ${Math.round(ratio * 100)}% of market, condition ${live.condition || '?'}, seller ${live.sellerReviews} reviews`);
+    if (!repair && live.sellerReviews === 0 && ratio < 0.8) risks.push('brand-new seller (no reviews) with a bargain price');
+    if (!repair && ratio >= SCAM_RATIO && ratio < WARN_RATIO && !(GOOD.includes(live.condition) && live.sellerReviews >= 3)) {
+      risks.push(`${Math.round(ratio * 100)}% of market with condition “${live.conditionText || live.condition || '?'}” and ${live.sellerReviews} seller reviews`);
     }
     if (live.conditionText) notes.push(`Wallapop: ${live.conditionText}`);
     notes.push(`${live.views} views, ${live.likes} likes; seller ${live.sellerReviews} reviews (${live.sellerRating}/5)`);
@@ -109,9 +113,11 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
     logistics.mode === 'pickup' ? `pickup, ${logistics.km} km` : `shipping${logistics.km ? ` (${logistics.km} km away)` : ''}`,
   );
   if (cue) notes.push(cue === 'firm' ? 'seller says the price is fixed' : cue === 'urgent' ? 'seller is in a hurry — opening lower' : 'seller is open to offers — opening lower');
-  if (!repair && ratio < 0.75) notes.unshift(`⚠ ${Math.round((1 - ratio) * 100)}% under the usual price — check it isn't locked or faulty before paying`);
+  if (risks.length) notes.unshift(...risks.map(r => `⚠ HIGH RISK: ${r} — check it isn't locked, fake or faulty before paying`));
+  else if (!repair && ratio < 0.75) notes.unshift(`⚠ ${Math.round((1 - ratio) * 100)}% under the usual price — check it isn't locked or faulty before paying`);
 
-  const score = dealScore({ expectedNet: deal.expectedNet, buyPrice: deal.offer, daysToSell: value.daysToSell, confidence: value.confidence });
+  const score = Math.round(dealScore({ expectedNet: deal.expectedNet, buyPrice: deal.offer, daysToSell: value.daysToSell, confidence: value.confidence })
+    * (risks.length ? RISK_SCORE_FACTOR : 1));
   must(await ctx.db.from('compusam_appraisals').upsert({
     owner_id: owner,
     listing_id: listing.id,

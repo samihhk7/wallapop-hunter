@@ -34,6 +34,16 @@ export function priceDeal({ asking, resale, costs, minNet, maxBuy, cue = null })
   return { ok: true, offer, walkAway, expectedNet };
 }
 
+// You set your own offer (any amount, lower or higher than suggested): the card's
+// numbers follow. → numbers with offer, net and aboveMax set.
+export function withOwnOffer(numbers, price) {
+  const n = { ...numbers };
+  n.offer = price;
+  n.net = Math.round((Number(n.resale) || 0) - (Number(n.costs) || 0) - price);
+  n.aboveMax = n.walk_away != null && price > Number(n.walk_away);
+  return n;
+}
+
 // The seller came back with a price. → { action: 'accept'|'counter'|'walk', price, expectedNet }
 export function evaluateCounter({ counter, offer, walkAway, resale, costs }) {
   const net = (p) => Math.round(resale - costs - p);

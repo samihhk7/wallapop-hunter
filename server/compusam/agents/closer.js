@@ -127,6 +127,7 @@ export const closer = {
             listing: { url: l.url, title: l.title, price: Number(l.price), image: l.image, city: l.city, listed_at: l.listed_at },
             numbers: { asking: Number(l.price), offer: Number(a.offer_price), walk_away: Number(a.walk_away_price), resale: Number(a.resale_price), costs: Number(a.costs), net: Number(a.expected_net), comparables: a.comparables, market: Number(a.market_price) },
             logistics: lg.mode, km: lg.km, repair: a.repair, confidence: a.confidence,
+            warnings: (a.notes || []).filter(n => n.startsWith('⚠')),
             message,
           },
         });

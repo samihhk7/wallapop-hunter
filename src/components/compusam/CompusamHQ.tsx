@@ -4,10 +4,10 @@
 // so you press send from your own profile.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft, Check, Copy, ExternalLink, Pause, Play, RefreshCw, SkipForward, Trash2, Plus, Archive, Send,
+  ArrowLeft, Check, Copy, ExternalLink, Pause, Play, RefreshCw, SkipForward, Trash2, Plus, Archive, Send, Pencil,
 } from 'lucide-react';
 import {
-  loadHQ, answerDecision, dealAction, updateCompany, addSearch, updateSearch, deleteSearch,
+  loadHQ, answerDecision, dealAction, changeOffer, updateCompany, addSearch, updateSearch, deleteSearch,
   AGENT_NAMES, type HQData, type Decision, type Deal, type AgentStatus, type Company, type Search,
 } from '../../lib/compusam';
 
@@ -88,6 +88,20 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
     refresh();
   };
 
+  const ownOffer = async (d: Decision) => {
+    const n = d.payload.numbers ?? {};
+    const hint = d.kind === 'reply' ? `They asked ${euro(d.payload.their_price)}.` : `Suggested ${euro(n.offer)}, most the team would pay ${euro(n.walk_away)}.`;
+    const raw = window.prompt(`Your offer in € — any amount. ${hint}`);
+    if (raw == null) return;
+    const price = Math.round(Number(raw.replace(',', '.').replace(/[^0-9.]/g, '')));
+    if (!(price > 0)) { setToast('That doesn’t look like a price'); return; }
+    setBusy(d.id);
+    const r = await changeOffer(d.id, price);
+    setBusy(null);
+    if (r.ok) setToast(`Offer set to €${price} — message updated`);
+    refresh();
+  };
+
   const act = async (deal: Deal, action: string, question?: string) => {
     let price: number | undefined;
     if (question) {
@@ -154,7 +168,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
         ) : (
           <>
             <GoalBar goal={goal} profit={profit} ledger={ledger} alive={alive} />
-            {tab === 'desk' && <Desk data={data} busy={busy} onAnswer={answer} onCopy={copy} />}
+            {tab === 'desk' && <Desk data={data} busy={busy} onAnswer={answer} onCopy={copy} onOwnOffer={ownOffer} />}
             {tab === 'deals' && <Deals deals={data.deals} busy={busy} onAct={act} />}
             {tab === 'team' && <Team agents={agentsByName} paused={paused} onToggle={togglePause} />}
             {tab === 'settings' && <Settings company={company} searches={data.searches} onSaved={refresh} />}
@@ -203,7 +217,7 @@ function GoalBar({ goal, profit, ledger, alive }: { goal: number; profit: number
 }
 
 // ─── Desk ───────────────────────────────────────────────────
-function Desk({ data, busy, onAnswer, onCopy }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: 'approve' | 'skip') => void; onCopy: (t?: string) => void }) {
+function Desk({ data, busy, onAnswer, onCopy, onOwnOffer }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: 'approve' | 'skip') => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
   return (
     <section className="flex flex-wrap gap-5 items-start">
       <div className="flex-[999_1_560px] min-w-0 flex flex-col gap-3">
@@ -215,7 +229,7 @@ function Desk({ data, busy, onAnswer, onCopy }: { data: HQData; busy: string | n
         {data.decisions.length === 0 && (
           <div className="rounded-xl border border-dashed border-line2 p-6 text-center text-inksoft">Nothing waiting. The team will put deals here as they find them.</div>
         )}
-        {data.decisions.map(d => <DecisionCard key={d.id} d={d} busy={busy === d.id} onAnswer={onAnswer} onCopy={onCopy} />)}
+        {data.decisions.map(d => <DecisionCard key={d.id} d={d} busy={busy === d.id} onAnswer={onAnswer} onCopy={onCopy} onOwnOffer={onOwnOffer} />)}
       </div>
       <aside aria-label="Night shift log" className="flex-[1_1_300px] min-w-0 rounded-2xl bg-panel border border-line p-5">
         <h2 className="font-display text-lg font-bold">Night shift</h2>
@@ -259,7 +273,7 @@ function MessageBox({ label, text, onCopy }: { label: string; text?: string; onC
   );
 }
 
-function DecisionCard({ d, busy, onAnswer, onCopy }: { d: Decision; busy: boolean; onAnswer: (d: Decision, a: 'approve' | 'skip') => void; onCopy: (t?: string) => void }) {
+function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; busy: boolean; onAnswer: (d: Decision, a: 'approve' | 'skip') => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
   const p = d.payload ?? {};
   const n = p.numbers ?? {};
   const approveLabel = {
@@ -283,10 +297,15 @@ function DecisionCard({ d, busy, onAnswer, onCopy }: { d: Decision; busy: boolea
           {d.summary && <div className="text-sm text-inksoft mt-0.5">{d.summary}</div>}
         </div>
       </div>
+      {(p.warnings ?? []).length > 0 && (
+        <div className="rounded-lg border border-red-700 bg-red-950/40 p-3 text-sm text-red-200 flex flex-col gap-1">
+          {(p.warnings ?? []).map(w => <div key={w}>{w}</div>)}
+        </div>
+      )}
       {(d.kind === 'buy' || d.kind === 'repair') && (
         <div className="flex flex-wrap gap-2">
           <Stat label="Asking" value={euro(n.asking)} />
-          <Stat label="Your offer" value={euro(n.offer)} />
+          <Stat label={p.custom_offer ? 'Your own offer' : 'Your offer'} value={euro(n.offer)} />
           <Stat label="Most you pay" value={euro(n.walk_away)} />
           <Stat label="Resells at" value={euro(n.resale)} />
         </div>
@@ -322,6 +341,11 @@ function DecisionCard({ d, busy, onAnswer, onCopy }: { d: Decision; busy: boolea
         <button type="button" disabled={busy} onClick={() => onAnswer(d, 'skip')} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
           <SkipForward size={16} /> {d.kind === 'ship' ? 'Pick up instead' : 'Skip'}
         </button>
+        {['buy', 'repair', 'reply'].includes(d.kind) && (
+          <button type="button" disabled={busy} onClick={() => onOwnOffer(d)} className="min-h-[44px] px-4 rounded-xl border border-line2 text-ink2 hover:bg-line/50 flex items-center gap-2 disabled:opacity-50">
+            <Pencil size={16} /> Change offer
+          </button>
+        )}
         {p.listing?.url && <a href={p.listing.url} target="_blank" rel="noopener noreferrer" className="min-h-[44px] px-3 rounded-xl text-inksoft hover:text-ink flex items-center gap-1.5 text-sm"><ExternalLink size={14} /> Listing</a>}
       </div>
     </article>
