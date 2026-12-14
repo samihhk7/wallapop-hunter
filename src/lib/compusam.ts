@@ -66,6 +66,7 @@ export interface DecisionPayload {
   expected_net?: number;
   warnings?: string[];
   custom_offer?: boolean;
+  snipe?: boolean;          // offered the full asking price to win a fresh deal
   // chat cards
   conv_hash?: string;
   side?: 'buying' | 'selling';
@@ -111,7 +112,7 @@ export interface Deal {
 export interface AgentStatus {
   agent: string;
   status_line: string | null;
-  stats: Record<string, number | string | null | { model: string; avgProfit: number; sold: number }[]>;
+  stats: Record<string, number | string | null | string[] | { model: string; avgProfit: number; sold: number }[]>;
   last_run_at: string | null;
   last_ok_at: string | null;
   last_error: string | null;

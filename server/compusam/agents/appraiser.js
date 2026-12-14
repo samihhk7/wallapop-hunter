@@ -11,7 +11,7 @@ import { fetchWallapopItemPage, isAccessoryListing } from '../../wallapop.js';
 import { redFlag, damageIn, negotiationCue, CONDITION_FACTOR, dealScore, round5, notTheDevice } from '../valuation.js';
 import { priceDeal } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
-import { valueListing, reclassify } from '../listings.js';
+import { valueListing, reclassify, sameAdSellers, RING_SELLERS } from '../listings.js';
 import { must } from '../context.js';
 
 const BATCH = 20;
@@ -40,6 +40,9 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
 
   let ratio = repair ? 1 : asking / value.market;
   if (ratio < SCAM_RATIO) risks.push(`only ${Math.round(ratio * 100)}% of the usual price (~€${value.market}) — could be a different product, a scam or a hidden fault`);
+  // Several "sellers" posting the identical ad within hours: a scam ring
+  const ring = await sameAdSellers(ctx, owner, listing);
+  if (ring >= RING_SELLERS) risks.push(`the same ad (title and price) was put up by ${ring} different sellers within hours — a common scam pattern`);
 
   const ageDays = listing.listed_at ? (Date.now() - new Date(listing.listed_at).getTime()) / 86400000 : 0;
   if (!repair && ageDays > STALE_DAYS && ratio < 0.8) {

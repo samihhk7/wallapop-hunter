@@ -8,14 +8,14 @@ import {
 } from 'lucide-react';
 import {
   loadHQ, answerDecision, dealAction, changeOffer, updateCompany, addSearch, updateSearch, deleteSearch, takeOverChat, sendOwnReply,
-  unqueueDecision, queueWait, madridDay, AGENT_NAMES, type HQData, type Decision, type Deal, type AgentStatus, type Company, type Search,
+  unqueueDecision, queueWait, madridDay, AGENT_NAMES, type HQData, type Decision, type Deal, type AgentStatus, type Company, type Search, type CsEvent,
 } from '../../lib/compusam';
 
 const AGENTS: Record<string, { role: string; color: string; job: string; stats: [string, string][] }> = {
-  scout:     { role: 'Searcher', color: '#8b7cf6', job: 'Runs your saved searches newest-first, around the clock (every search about every 3 minutes), so good deals are seen minutes after they go up.', stats: [['new_today', 'new today'], ['searches', 'searches']] },
+  scout:     { role: 'Searcher', color: '#8b7cf6', job: 'Runs your saved searches newest-first, around the clock. Searches that found deals this week come round up to 3× as often (about every 2 minutes), so good deals are seen minutes after they go up.', stats: [['new_today', 'new today'], ['searches', 'searches']] },
   appraiser: { role: 'Scanner', color: '#5eb3f6', job: 'Values each listing against the same model, storage and condition — reserved ones count as real demand — and keeps the ones that clear your floor.', stats: [['appraised_today', 'valued today'], ['worth_it_today', 'worth it']] },
   fixer:     { role: 'Repair hunter', color: '#f5b14c', job: 'Broken listings with an easy fix and a known part price. No board work, no locked devices.', stats: [['broken_today', 'broken seen'], ['easy_repairs_today', 'easy repairs']] },
-  closer:    { role: 'Negotiator', color: '#4ade80', job: 'Writes offers in Spanish, never above the walk-away price, freshest deals first. Checks every offer is still for sale before and while it waits. On autopilot they go out by themselves, up to your daily limit; risk-flagged ones come to you.', stats: [['queued', 'queued to send'], ['negotiating', 'negotiating']] },
+  closer:    { role: 'Negotiator', color: '#4ade80', job: 'Writes offers in Spanish, never above the walk-away price, freshest deals first. A deal posted minutes ago that still pays well at the asking price gets offered full price (🎯), so nobody beats you to it. Checks every offer is still for sale, and flags the same ad posted by several sellers. On autopilot clean offers go out by themselves, up to your daily limit of sent offers; risk-flagged ones come to you.', stats: [['offers_sent_today', 'sent today'], ['queued', 'queued to send'], ['negotiating', 'negotiating']] },
   inbox:     { role: 'Chat manager', color: '#facc15', job: 'Runs your Wallapop inbox: answers sellers and buyers within your price limits, follows up when they go quiet, and sends you only what needs you.', stats: [['replied_today', 'replies today'], ['ai_usd', '$ AI this month (cap $5)']] },
   dispatch:  { role: 'Logistics', color: '#2dd4bf', job: 'Groups pickups near each other in Madrid into one run, or tells you to buy with shipping instead.', stats: [['waiting', 'to group'], ['to_ship', 'to ship']] },
   lister:    { role: 'Seller', color: '#f472b6', job: 'Files what you buy in the Vault, writes the resale listing, and suggests a price drop when stock sits.', stats: [['listed', 'listed'], ['preparing', 'preparing']] },
@@ -55,6 +55,13 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
   const [toast, setToast] = useState<string | null>(null);
 
   const refresh = useCallback(async () => setData(await loadHQ()), []);
+  // The browser tab shows how much is waiting for you: "(19) CompuSam HQ"
+  useEffect(() => {
+    const before = document.title;
+    return () => { document.title = before; };
+  }, []);
+  const waiting = data?.decisions.length ?? 0;
+  useEffect(() => { document.title = `${waiting ? `(${waiting}) ` : ''}CompuSam HQ`; }, [waiting]);
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 20_000);
@@ -200,7 +207,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
         ) : (
           <>
             <GoalBar goal={goal} profit={profit} ledger={ledger} alive={alive} />
-            {tab === 'desk' && <Desk data={data} busy={busy} onAnswer={answer} onCopy={copy} onOwnOffer={ownOffer} onUnqueue={unqueue} />}
+            {tab === 'desk' && <Desk data={data} agents={agentsByName} busy={busy} onAnswer={answer} onCopy={copy} onOwnOffer={ownOffer} onUnqueue={unqueue} />}
             {tab === 'deals' && <Deals deals={data.deals} busy={busy} onAct={act} />}
             {tab === 'team' && <Team agents={agentsByName} paused={paused} onToggle={togglePause} />}
             {tab === 'settings' && <Settings company={company} searches={data.searches} onSaved={refresh} />}
@@ -249,27 +256,99 @@ function GoalBar({ goal, profit, ledger, alive }: { goal: number; profit: number
 }
 
 // ─── Desk ───────────────────────────────────────────────────
-function Desk({ data, busy, onAnswer, onCopy, onOwnOffer, onUnqueue }: { data: HQData; busy: string | null; onAnswer: (d: Decision, a: Answer) => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void; onUnqueue: (d: Decision) => void }) {
+type DeskFilter = 'all' | 'offers' | 'chats' | 'other' | 'failed';
+type DeskSort = 'best' | 'newest' | 'fresh';
+const DESK_FILTERS: [DeskFilter, string, (d: Decision) => boolean][] = [
+  ['all', 'All', () => true],
+  ['offers', 'Offers', d => d.kind === 'buy' || d.kind === 'repair'],
+  ['chats', 'Chats', d => d.kind === 'chat' || d.kind === 'reply'],
+  ['other', 'Pickups & listings', d => ['pickup_run', 'ship', 'list', 'reprice'].includes(d.kind)],
+  ['failed', 'Didn’t send', d => d.send_status === 'failed'],
+];
+const DESK_SORTS: [DeskSort, string][] = [['best', 'Best first'], ['newest', 'Newest card'], ['fresh', 'Newest listing']];
+const minutesSince = (iso?: string | null) => (iso ? (Date.now() - new Date(iso).getTime()) / 60000 : Infinity);
+// Same weighting as the Closer: profit, boosted when the listing went up recently
+const freshness = (min: number) => (min < 30 ? 1.5 : min < 120 ? 1.25 : min < 720 ? 1 : 0.8);
+const worth = (d: Decision) => (Number(d.expected_net) || 0) * freshness(minutesSince(d.payload?.listing?.listed_at ?? d.created_at));
+const SORTERS: Record<DeskSort, (a: Decision, b: Decision) => number> = {
+  best: (a, b) => worth(b) - worth(a),
+  newest: (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
+  fresh: (a, b) => minutesSince(a.payload?.listing?.listed_at) - minutesSince(b.payload?.listing?.listed_at),
+};
+const LOG_FILTERS: [string, string, (e: CsEvent) => boolean][] = [
+  ['all', 'All', () => true],
+  ['deals', 'Deals found', e => ['scout', 'appraiser', 'fixer'].includes(e.agent)],
+  ['offers', 'Offers', e => e.agent === 'closer'],
+  ['chats', 'Chats', e => e.agent === 'inbox'],
+  ['problems', 'Problems', e => /⚠|failed|hiccup|couldn[’']t|not reporting/i.test(e.message)],
+];
+// Remembered between visits
+function useSaved<T extends string>(key: string, initial: T): [T, (v: T) => void] {
+  const [v, setV] = useState<T>(() => (localStorage.getItem(key) as T) || initial);
+  return [v, (next: T) => { setV(next); localStorage.setItem(key, next); }];
+}
+const chip = (on: boolean) => `px-3 min-h-[32px] rounded-full text-xs border ${on ? 'bg-line border-line2 text-ink font-semibold' : 'border-line text-inksoft hover:text-ink hover:border-line2'}`;
+
+function Desk({ data, agents, busy, onAnswer, onCopy, onOwnOffer, onUnqueue }: { data: HQData; agents: Record<string, AgentStatus>; busy: string | null; onAnswer: (d: Decision, a: Answer) => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void; onUnqueue: (d: Decision) => void }) {
+  const [filter, setFilter] = useSaved<DeskFilter>('cs-desk-filter', 'all');
+  const [sort, setSort] = useSaved<DeskSort>('cs-desk-sort', 'best');
+  const [logFilter, setLogFilter] = useSaved<string>('cs-log-filter', 'all');
+  const test = DESK_FILTERS.find(f => f[0] === filter)?.[2] ?? (() => true);
+  const shown = useMemo(() => data.decisions.filter(test).sort(SORTERS[sort] ?? SORTERS.best), [data.decisions, filter, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  const logTest = LOG_FILTERS.find(f => f[0] === logFilter)?.[2] ?? (() => true);
+  const events = data.events.filter(logTest);
+  const closer = agents.closer?.stats ?? {};
+  // "Holding new offers: today's limit of 30 is used up (30 sent). …" → the reason, as a sentence
+  const holding = typeof closer.holding === 'string' ? closer.holding.replace(/^Holding (new )?offers: /, '').replace(/^./, c => c.toUpperCase()) : null;
+  const waitingDeals = typeof closer.shortlisted === 'number' ? closer.shortlisted : null;
   return (
     <section className="flex flex-wrap gap-5 items-start">
       <div className="flex-[999_1_560px] min-w-0 flex flex-col gap-3">
-        <div className="flex flex-wrap justify-between items-baseline gap-2">
+        {holding && (
+          <div role="status" className="rounded-2xl border border-amber-700 bg-amber-950/40 p-4 text-sm text-amber-100">
+            <b className="text-amber-200">Closer has stopped making new offers.</b> {holding}.{waitingDeals ? ` ${waitingDeals} good deal${waitingDeals === 1 ? ' is' : 's are'} waiting for a spot.` : ''}
+          </div>
+        )}
+        {data.company && <TodayFunnel agents={agents} deals={data.deals} sentRecent={data.sentRecent} limit={data.company.messages_per_day} />}
+        <div className="flex flex-wrap justify-between items-baseline gap-2 mt-1">
           <h2 className="font-display text-xl font-bold">Your desk</h2>
           <span className="text-sm text-inksoft">{data.decisions.length} waiting · +{euro(data.decisions.reduce((a, d) => a + (Number(d.expected_net) || 0), 0))} if you approve all</span>
         </div>
         <p className="text-sm text-inksoft -mt-1">Nothing is bought, sent or listed until you tap. “Auto-send” hands the message to your Chrome extension; “Copy & open chat” lets you send it yourself.</p>
         {data.company && <SendQueue company={data.company} queue={data.queue} sentRecent={data.sentRecent} busy={busy} onUnqueue={onUnqueue} />}
+        {data.decisions.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2" aria-label="Filter your desk">
+            {DESK_FILTERS.map(([key, label, f]) => {
+              const n = data.decisions.filter(f).length;
+              if (key !== 'all' && n === 0) return null;
+              return <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)} className={chip(filter === key)}>{label} · {n}</button>;
+            })}
+            <label className="ml-auto flex items-center gap-2 text-xs text-inksoft">Sort
+              <select value={sort} onChange={e => setSort(e.target.value as DeskSort)} className="bg-void border border-line2 rounded-lg px-2 py-1.5 text-ink text-xs">
+                {DESK_SORTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
         {data.decisions.length === 0 && (
           <div className="rounded-xl border border-dashed border-line2 p-6 text-center text-inksoft">Nothing waiting. The team will put deals here as they find them.</div>
         )}
-        {data.decisions.map(d => <DecisionCard key={d.id} d={d} busy={busy === d.id} onAnswer={onAnswer} onCopy={onCopy} onOwnOffer={onOwnOffer} />)}
+        {data.decisions.length > 0 && shown.length === 0 && (
+          <div className="rounded-xl border border-dashed border-line2 p-6 text-center text-inksoft">Nothing here. <button type="button" className="text-accent-light underline" onClick={() => setFilter('all')}>Show everything</button></div>
+        )}
+        {shown.map(d => <DecisionCard key={d.id} d={d} busy={busy === d.id} onAnswer={onAnswer} onCopy={onCopy} onOwnOffer={onOwnOffer} />)}
       </div>
       <aside aria-label="Night shift log" className="flex-[1_1_300px] min-w-0 rounded-2xl bg-panel border border-line p-5">
         <h2 className="font-display text-lg font-bold">Night shift</h2>
-        <p className="text-sm text-inksoft mb-4">What the team has been doing.</p>
-        {data.events.length === 0 && <p className="text-sm text-inksoft">No activity yet.</p>}
+        <p className="text-sm text-inksoft mb-3">What the team has been doing.</p>
+        <div className="flex flex-wrap gap-1.5 mb-4" aria-label="Filter the log">
+          {LOG_FILTERS.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={logFilter === key} onClick={() => setLogFilter(key)} className={chip(logFilter === key)}>{label}</button>
+          ))}
+        </div>
+        {events.length === 0 && <p className="text-sm text-inksoft">{data.events.length ? 'Nothing of this kind lately.' : 'No activity yet.'}</p>}
         <ol className="flex flex-col gap-3">
-          {data.events.map(e => (
+          {events.map(e => (
             <li key={e.id} className="flex gap-3 text-sm">
               <span className="w-11 flex-none text-inksoft font-display text-xs pt-0.5">{time(e.created_at)}</span>
               <div className="min-w-0">
@@ -281,6 +360,37 @@ function Desk({ data, busy, onAnswer, onCopy, onOwnOffer, onUnqueue }: { data: H
         </ol>
       </aside>
     </section>
+  );
+}
+
+// Today, from listing seen to deal agreed: where the day's deals are, and where they stop
+function TodayFunnel({ agents, deals, sentRecent, limit }: { agents: Record<string, AgentStatus>; deals: Deal[]; sentRecent: HQData['sentRecent']; limit: number }) {
+  const stat = (a: string, k: string) => { const v = agents[a]?.stats?.[k]; return typeof v === 'number' ? v : null; };
+  const today = madridDay(new Date());
+  const sentByChrome = sentRecent.filter(s => (s.kind === 'buy' || s.kind === 'repair') && s.sent_at && madridDay(s.sent_at) === today).length;
+  const steps: { label: string; value: number | null; hint: string }[] = [
+    { label: 'Seen', value: stat('scout', 'new_today'), hint: 'new listings' },
+    { label: 'Worth it', value: stat('appraiser', 'worth_it_today'), hint: 'cleared your floor' },
+    { label: 'Offers sent', value: stat('closer', 'offers_sent_today') ?? sentByChrome, hint: `of ${limit} a day` },
+    { label: 'Talking', value: deals.filter(d => d.status === 'negotiating').length, hint: 'sellers answering' },
+    { label: 'Agreed', value: deals.filter(d => d.status === 'accepted').length, hint: 'to pick up or buy' },
+  ];
+  return (
+    <div className="rounded-2xl bg-panel border border-line p-4" aria-label="Today">
+      <div className="text-xs font-semibold uppercase tracking-wider text-inksoft mb-2">Today</div>
+      <ol className="flex flex-wrap items-stretch gap-1.5">
+        {steps.map((s, i) => (
+          <li key={s.label} className="flex items-center gap-1.5 flex-[1_1_100px] min-w-0">
+            <div className="flex-1 min-w-0 rounded-lg bg-void px-3 py-2">
+              <div className="font-display font-bold text-lg">{s.value ?? '—'}</div>
+              <div className="text-[11px] text-ink2 font-semibold">{s.label}</div>
+              <div className="text-[11px] text-inksoft truncate">{s.hint}</div>
+            </div>
+            {i < steps.length - 1 && <span aria-hidden="true" className="text-inkfaint">›</span>}
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 
@@ -331,7 +441,7 @@ function SendQueue({ company, queue, sentRecent, busy, onUnqueue }: { company: C
             <li key={q.id} className="py-2 flex items-center gap-3">
               <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded" style={{ background: `${KIND_COLOR[q.kind]}22`, color: KIND_COLOR[q.kind] }}>{KIND_LABEL[q.kind]}</span>
               <div className="min-w-0 flex-1">
-                <div className="text-sm truncate">{q.payload?.listing?.title ?? q.title}</div>
+                <div className="text-sm truncate">{q.payload?.snipe ? '🎯 ' : ''}{q.payload?.listing?.title ?? q.title}</div>
                 <div className="text-xs text-inksoft truncate">“{q.payload?.message}”{q.decided_at ? ` · queued ${time(q.decided_at)}` : ''}</div>
               </div>
               <button type="button" disabled={busy === q.id} onClick={() => onUnqueue(q)} className="shrink-0 min-h-[36px] px-3 rounded-lg border border-line2 text-xs text-ink2 hover:text-ink disabled:opacity-50">
@@ -353,6 +463,10 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
     ship: 'Copy & open chat', list: 'I’ve listed it', reprice: `Dropped to ${euro(p.to)}`, chat: p.message ? 'I replied myself' : 'Done',
   }[d.kind];
   const net = d.expected_net != null ? (d.kind === 'pickup_run' ? `saves ~${euro(d.expected_net)}` : `+${euro(d.expected_net)} net`) : null;
+  const isOffer = d.kind === 'buy' || d.kind === 'repair';
+  // How far under the going price it's listed, and what's left if the seller won't come down
+  const under = isOffer && n.market && n.asking ? Math.round((1 - Number(n.asking) / Number(n.market)) * 100) : null;
+  const atAsking = isOffer && !p.snipe && n.asking != null && n.resale != null && n.costs != null ? Math.round(Number(n.resale) - Number(n.costs) - Number(n.asking)) : null;
   return (
     <article className={`rounded-2xl bg-panel border border-line p-4 sm:p-5 flex flex-col gap-3 ${busy ? 'opacity-60' : ''}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -365,7 +479,9 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
             posted {ago(p.listing.listed_at)}
           </span>
         ) : <span className="text-sm text-inksoft">{ago(d.created_at)}</span>}
-        {net &&<span className="ml-auto font-display font-bold text-lg text-green-400">{net}</span>}
+        {p.snipe && <span title="Posted minutes ago and still well worth it at the asking price: offering full price so nobody beats you to it" className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-green-400/15 text-green-300 border border-green-700">🎯 Full-price snipe</span>}
+        {under != null && under >= 10 && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-line text-ink2">{under}% under market</span>}
+        {net && <span className="ml-auto font-display font-bold text-lg text-green-400">{net}</span>}
       </div>
       <div className="flex gap-3">
         {p.listing?.image && <img src={p.listing.image} alt="" className="w-16 h-16 rounded-lg object-cover flex-none bg-void" />}
@@ -388,6 +504,11 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
           <Stat label={p.custom_offer ? 'Your own offer' : 'Your offer'} value={euro(n.offer)} />
           <Stat label="Most you pay" value={euro(n.walk_away)} />
           <Stat label="Resells at" value={euro(n.resale)} />
+        </div>
+      )}
+      {atAsking != null && (
+        <div className={`text-sm -mt-1 ${atAsking > 0 ? 'text-inksoft' : 'text-amber-300'}`}>
+          If they won’t come down: <b className={atAsking > 0 ? 'text-ink2' : ''}>{atAsking >= 0 ? '+' : '−'}{euro(Math.abs(atAsking))}</b> at the asking price.
         </div>
       )}
       {p.repair && <div className="text-sm text-amber-300">Fix: {p.repair.defect} · part ~{euro(p.repair.part_cost)} · ~{p.repair.minutes} min · difficulty {p.repair.difficulty}/5</div>}
@@ -523,7 +644,7 @@ function Team({ agents, paused, onToggle }: { agents: Record<string, AgentStatus
     <section className="flex flex-col gap-3">
       <div>
         <h2 className="font-display text-xl font-bold">The team</h2>
-        <p className="text-sm text-inksoft">Seven employees, one job each. Pause anyone and the rest keep going.</p>
+        <p className="text-sm text-inksoft">Eight employees, one job each. Pause anyone and the rest keep going.</p>
       </div>
       <div className="flex flex-wrap gap-4">
         {AGENT_NAMES.map(name => {
@@ -541,10 +662,13 @@ function Team({ agents, paused, onToggle }: { agents: Record<string, AgentStatus
                 </div>
               </div>
               <p className="text-sm text-ink2">{meta.job}</p>
+              {Array.isArray(s?.stats?.hot) && (s.stats.hot as string[]).length > 0 && (
+                <p className="text-xs text-inksoft -mt-1">Scanned most often now: <span className="text-ink2">{(s.stats.hot as string[]).join(', ')}</span></p>
+              )}
               <div className="flex gap-2">
                 {meta.stats.map(([key, label]) => (
                   <div key={key} className="flex-1 rounded-lg bg-void px-3 py-2">
-                    <div className="font-display font-bold text-lg">{s?.stats?.[key] != null ? String(s.stats[key]) : '—'}</div>
+                    <div className="font-display font-bold text-lg">{s?.stats?.[key] != null && !Array.isArray(s.stats[key]) ? String(s.stats[key]) : '—'}</div>
                     <div className="text-[11px] text-inksoft">{label}</div>
                   </div>
                 ))}
@@ -579,7 +703,7 @@ const FIELDS: { key: keyof Company; label: string; hint: string; step?: number }
   { key: 'min_net_repair', label: 'Profit floor per repair (€)', hint: 'Repairs take your time — keep this higher' },
   { key: 'max_buy_price', label: 'Most you pay for one item (€)', hint: '' },
   { key: 'max_stock_value', label: 'Most money CompuSam ties up (€)', hint: 'Deals a seller agreed to, until they sell. Offers that are only sent don’t count, and a “yes” that would go past this comes to you. Your older Vault stock doesn’t count' },
-  { key: 'messages_per_day', label: 'New offers per day', hint: 'Replies and follow-ups are unlimited' },
+  { key: 'messages_per_day', label: 'New offers sent per day', hint: 'Counts offers that actually went out, by your Chrome or by you. Cards waiting on your desk and ones you skip don’t count. Replies and follow-ups are unlimited' },
   { key: 'sell_floor_pct', label: 'Lowest selling price (share)', hint: '0.9 = the team may come down 10% from your listed price', step: 0.01 },
   { key: 'max_pickup_km', label: 'Pickup radius (km)', hint: 'Further away → buy with shipping' },
   { key: 'sell_costs', label: 'Cost per resale (€)', hint: 'Cleaning, packaging, a listing bump' },
@@ -658,7 +782,7 @@ function Settings({ company, searches, onSaved }: { company: Company; searches: 
           </label>
           <label className="flex items-start gap-2 mt-3">
             <input type="checkbox" className="w-4 h-4 mt-0.5 accent-violet-500" checked={company.autopilot_offers ?? true} onChange={async e => { if (await updateCompany({ autopilot_offers: e.target.checked })) onSaved(); }} />
-            <span><b>Send new offers without asking</b><br /><span className="text-inksoft">Up to {company.messages_per_day} a day. Offers with a ⚠ risk flag still come to you.</span></span>
+            <span><b>Send new offers without asking</b><br /><span className="text-inksoft">Up to {company.messages_per_day} sent a day. Offers with a ⚠ risk flag still come to you.</span></span>
           </label>
         </div>
 

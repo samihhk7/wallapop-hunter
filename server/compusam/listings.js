@@ -73,6 +73,22 @@ export async function stillForSale(url) {
   return { up: true, live };
 }
 
+// The same ad (exact title and price) put up by several different sellers within
+// a few hours of each other is a known scam pattern: fake accounts copying one
+// bargain. → how many different sellers posted it (this one included).
+export const RING_SELLERS = 3;
+const RING_HOURS = 3;
+export async function sameAdSellers(ctx, ownerId, l) {
+  if (!l?.title || l.price == null || !l.listed_at) return 0;
+  const at = Date.parse(l.listed_at);
+  const rows = must(await ctx.db.from('compusam_listings').select('seller_id')
+    .eq('owner_id', ownerId).eq('title', l.title).eq('price', l.price)
+    .gte('listed_at', new Date(at - RING_HOURS * 3600000).toISOString())
+    .lte('listed_at', new Date(at + RING_HOURS * 3600000).toISOString()).limit(20), 'look for the same ad') || [];
+  return new Set([l.seller_id, ...rows.map(r => r.seller_id)].filter(Boolean)).size;
+}
+export const ringWarning = (n) => `⚠ HIGH RISK: the same ad (title and price) was put up by ${n} different sellers within hours — a common scam pattern. Check it isn't fake before paying`;
+
 export function listingRow(item, ownerId, { searchId = null, kind = 'flip' } = {}) {
   const { product_type: type, model, variant, condition } = classify(item.title, item.description);
   return {

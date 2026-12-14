@@ -4,11 +4,15 @@
 import { evaluateCounter, counterReplyMessage, shortName, firstOfferMessage, withOwnOffer } from './negotiation.js';
 import { createVaultItemForDeal, proposeListing } from './agents/lister.js';
 import { must } from './context.js';
+import { stillForSale } from './listings.js';
 
 const ANSWERS = { approve: 'approved', skip: 'skipped', autosend: 'approved' };
 const SENDABLE = ['buy', 'repair', 'reply', 'ship', 'chat'];
 const OFFER_KINDS = ['buy', 'repair'];          // the only messages that count towards the daily limit
 const OPEN_DEALS = ['proposed', 'offered', 'negotiating'];
+// Send failures that happen before the message is sent, and usually pass
+const RETRYABLE = /frame with id|no tab with id|tab was closed|no answer from the page|chat box not found|send button stayed disabled|send button not found|never finished loading/i;
+const SEND_RETRIES = 1;
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // The Chrome extension checked in recently and is sending for real (not dry run)
@@ -125,6 +129,30 @@ export async function reportSend(ctx, company, decisionId, result = {}) {
       d.kind === 'chat' ? `💬 ${d.payload?.nudge ? 'Followed up' : 'Replied'} (${d.title}): “${d.payload.message}”` : `🤖 Sent from your Wallapop: “${d.payload.message}” → ${name}.`,
       d.deal_id ? { deal_id: d.deal_id } : null);
     return { ok: true };
+  }
+
+  // A hiccup before anything was typed or sent (the window closed, the chat was
+  // slow to load): try once more by itself. Safe: before sending, the extension
+  // checks the chat and never sends the same message twice.
+  if (!result.ok && !result.blocked && RETRYABLE.test(String(result.error || ''))) {
+    // "Chat box not found" often means the listing is gone: then there's nothing to bring back
+    if (OFFER_KINDS.includes(d.kind) && /chat box not found/i.test(result.error) && d.payload?.listing?.url) {
+      const s = await stillForSale(d.payload.listing.url);
+      if (s.up === false) {
+        must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true, send_status: null, send_error: null }).eq('id', d.id), 'drop gone offer');
+        if (d.deal_id) await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: `listing ${s.why} on Wallapop` });
+        await ctx.log(owner, 'closer', `“${name}” was ${s.why} on Wallapop before the offer went out — dropped it instead of bringing it back to your desk.`, d.deal_id ? { deal_id: d.deal_id } : null);
+        return { ok: true, dropped: true };
+      }
+    }
+    const tries = Number(d.payload?.send_tries) || 0;
+    if (tries < SEND_RETRIES) {
+      must(await ctx.db.from('compusam_decisions').update({
+        decided_at: new Date().toISOString(), send_error: String(result.error).slice(0, 300), payload: { ...(d.payload || {}), send_tries: tries + 1 },
+      }).eq('id', d.id).eq('send_status', 'queued'), 'retry send');
+      await ctx.log(owner, d.kind === 'chat' ? 'inbox' : 'closer', `Auto-send hiccup for “${name}” (${result.error}). Trying again in a minute or two.`, d.deal_id ? { deal_id: d.deal_id } : null);
+      return { ok: true, retry: true };
+    }
   }
 
   // Dry run or failure: the card goes back on your desk (and to Telegram)

@@ -34,6 +34,17 @@ export function priceDeal({ asking, resale, costs, minNet, maxBuy, cue = null })
   return { ok: true, offer, walkAway, expectedNet };
 }
 
+// Snipe: a deal posted minutes ago that still pays well at the full asking price.
+// Haggling €30 off risks losing it to the next buyer, so offer what they ask.
+//   → { offer, expectedNet } or null
+export const SNIPE_FRESH_MIN = 45;
+export const snipeFloor = (minNet) => Math.max(2 * minNet, 120);
+export function snipePrice({ asking, resale, costs, minNet, maxBuy, minutesOld }) {
+  if (!(minutesOld < SNIPE_FRESH_MIN) || !(asking > 0) || asking > maxBuy) return null;
+  const expectedNet = Math.round(resale - costs - asking);
+  return expectedNet >= snipeFloor(minNet) ? { offer: asking, expectedNet } : null;
+}
+
 // You set your own offer (any amount, lower or higher than suggested): the card's
 // numbers follow. → numbers with offer, net and aboveMax set.
 export function withOwnOffer(numbers, price) {
@@ -90,6 +101,21 @@ export function firstOfferMessage({ id, title, offer, logistics, city, kind }) {
   return pick(id, [
     `Hola! Me interesa tu ${name}. ¿Aceptarías ${offer} € con envío por Wallapop? Si te va bien lo compro ahora.`,
     `Buenas! ¿Lo dejarías en ${offer} € con envío? Lo pago en cuanto me digas.`,
+  ]);
+}
+
+// Full asking price, said plainly: the point is to be the first clear yes.
+export function snipeMessage({ id, title, offer, logistics, city }) {
+  const name = shortName(title);
+  if (logistics === 'pickup') {
+    return pick(id, [
+      `Hola! Me quedo tu ${name} por los ${offer} € que pides. Puedo pasar a recogerlo hoy${city ? ` por ${city}` : ''} y pago en efectivo o Bizum.`,
+      `Buenas! Te compro el ${name} al precio que pides, ${offer} €. ¿Cuándo te viene bien que pase a por él?`,
+    ]);
+  }
+  return pick(id, [
+    `Hola! Me quedo tu ${name} por los ${offer} € que pides, con envío por Wallapop. Si te va bien lo compro ahora mismo.`,
+    `Buenas! Te compro el ${name} al precio que pides, ${offer} € con envío por Wallapop. ¿Te va bien?`,
   ]);
 }
 

@@ -450,7 +450,7 @@ test('closer: sold listings leave the desk, and a fresh deal replaces a stale ca
     appraisal(listing('fresh-sold', 10), 500),      // fresh but already sold: skipped
     appraisal(listing('fresh-live', 12), 400),      // fresh and live: replaces the stale card
   ];
-  const stale = [{ id: 'card-stale', deal_id: 'deal-stale', title: 'Old card', deal: { listing_id: 'stale-listing' } }];
+  const stale = [{ id: 'card-stale', deal_id: 'deal-stale', title: 'Old card', created_at: ago(240), expected_net: 60, listed_at: ago(600), deal: { listing_id: 'stale-listing' } }];
   const queries = [];
   const answer = (q) => {
     if (q.table === 'compusam_decisions' && q.op === 'select') {
@@ -516,4 +516,180 @@ test('money limit: only deals a seller agreed to count; a "yes" past the limit g
   assert.equal(await overLimit(ctx, company, buying, { id: 'd' }, { outcome: 'agreed', agreed_price: 150 }), false, '€2,450 fits');
   assert.equal(await overLimit(ctx, company, buying, { id: 'd' }, { outcome: 'none' }), false, 'not a yes');
   assert.equal(await overLimit(ctx, company, { is_mine: true }, { id: 'd' }, { outcome: 'agreed', agreed_price: 900 }), false, 'selling never counts');
+});
+
+// ─── Sprint: limits, snipes, desk swaps, scam rings, Scout, send retries ───────
+
+test('closer: the daily limit counts offers sent, not cards drafted', async () => {
+  const { closer } = await import('../compusam/agents/closer.js');
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const title = 'iPhone 14 Pro 256GB';
+  const { model } = classify(title);
+  const l = { id: 'p1', url: 'https://es.wallapop.com/item/p1', title, description: '', model, condition: 'working', product_type: 'iphone',
+    price: 330, city: 'Madrid', lat: 40.42, lng: -3.70, shippable: true, allows_shipping: true, seller_id: 's1', listed_at: ago(200), status: 'shortlisted' };
+  const candidates = [{ listing_id: 'p1', agent: 'appraiser', score: 120, expected_net: 90, offer_price: 300, walk_away_price: 320, resale_price: 410, costs: 20, comparables: 30, market_price: 420, confidence: 'high', notes: [], listing: l }];
+  const run = async (counts) => {
+    const queries = [], decided = [];
+    const answer = (q) => {
+      if (q.table === 'compusam_appraisals' && q.op === 'select' && q.sel?.startsWith('*')) return candidates;
+      if (q.table === 'compusam_deals' && q.op === 'insert') return { id: 'deal-new' };
+      return [];
+    };
+    const ctx = {
+      db: fakeDb(answer, queries), log: async () => {}, rejectListing: async () => {}, updateDeal: async () => {},
+      decide: async (_o, d) => { decided.push(d); return { id: 'card-new' }; }, todayStartIso: () => ago(600),
+      count: async (_t, fn) => {
+        const f = []; const b = new Proxy({}, { get: (_, p) => (...a) => { f.push([p, ...a]); return b; } }); fn(b);
+        const has = (p, k, v) => f.some(x => x[0] === p && x[1] === k && (v === undefined || x[2] === v));
+        if (has('gte', 'created_at')) return counts.drafted;
+        if (has('gte', 'sent_at')) return counts.sent;
+        if (has('gte', 'decided_at')) return counts.byYou;
+        if (has('eq', 'status', 'pending')) return counts.pending;
+        return 0;
+      },
+    };
+    const company = { owner_id: 'o1', messages_per_day: 30, max_stock_value: 2500, max_buy_price: 400, min_net_flip: 50, home_lat: 40.4168, home_lng: -3.7038, max_pickup_km: 30, autopilot_offers: false };
+    const out = await withWallapop(() => new Response(itemPage(), { status: 200 }), () => closer.run(ctx, company));
+    return { out, decided };
+  };
+  // Tonight: 30 cards drafted, only 7 actually sent → it keeps going
+  const tonight = await run({ drafted: 30, sent: 6, byYou: 1, pending: 3 });
+  assert.equal(tonight.decided.length, 1, 'a new offer is drafted');
+  assert.equal(tonight.out.stats.offers_sent_today, 7);
+  assert.equal(tonight.out.stats.holding, null);
+  // 30 really sent → holding, and it says why
+  const full = await run({ drafted: 30, sent: 25, byYou: 5, pending: 3 });
+  assert.equal(full.decided.length, 0);
+  assert.match(full.out.stats.holding, /today's limit of 30 is used up \(30 sent\)/);
+  assert.match(full.out.line, /Holding new offers/);
+});
+
+test('snipe: a fresh deal still well worth it at the asking price gets offered the asking price', async () => {
+  const { snipePrice, snipeMessage, SNIPE_FRESH_MIN } = await import('../compusam/negotiation.js');
+  const ps5 = { asking: 370, resale: 675, costs: 17, minNet: 50, maxBuy: 400 };
+  assert.deepEqual(snipePrice({ ...ps5, minutesOld: 4 }), { offer: 370, expectedNet: 288 });
+  assert.equal(snipePrice({ ...ps5, minutesOld: SNIPE_FRESH_MIN + 1 }), null, 'not fresh: haggle as usual');
+  assert.equal(snipePrice({ ...ps5, minutesOld: 4, asking: 420 }), null, 'above the most you pay for one item');
+  assert.equal(snipePrice({ asking: 320, resale: 450, costs: 42, minNet: 50, maxBuy: 400, minutesOld: 4 }), null, '+€88 at asking: not enough to skip haggling');
+  const ship = snipeMessage({ id: 'a', title: 'PlayStation 5 Slim 1TB nueva', offer: 370, logistics: 'ship' });
+  const pickup = snipeMessage({ id: 'b', title: 'iPhone 16', offer: 300, logistics: 'pickup', city: 'Madrid' });
+  for (const m of [ship, pickup]) { assert.match(m, /pides/); assert.ok(m.length <= 300); }
+  assert.match(ship, /370 €/); assert.match(ship, /envío/);
+  assert.match(pickup, /300 €/);
+});
+
+test('desk swap: a 3-hour-old card goes first, else the weakest card if the new deal is 1.5× better', async () => {
+  const { pickBump } = await import('../compusam/agents/closer.js');
+  const now = new Date();
+  const ago = (min) => new Date(now - min * 60000).toISOString();
+  const card = (id, waitedMin, net, postedMin) => ({ id, created_at: ago(waitedMin), expected_net: net, listed_at: ago(postedMin) });
+  const desk = [card('a', 120, 53, 300), card('b', 90, 140, 200), card('c', 10, 20, 15)];
+  // value of a = 53 × 1 (posted 5 h ago) = 53; c is too new to be swapped
+  assert.equal(pickBump(desk, 70, now), null, '70 < 1.5 × 53');
+  assert.deepEqual(pickBump(desk, 288 * 1.5, now), { card: desk[0], why: 'weaker' });
+  const withStale = [...desk, card('old', 200, 300, 400)];
+  assert.equal(pickBump(withStale, 10, now).card.id, 'old', 'a card waiting 3+ h always makes way');
+  assert.equal(pickBump(withStale, 10, now).why, 'stale');
+});
+
+test('scam ring: the same ad from 3+ sellers within hours is flagged', async () => {
+  const { sameAdSellers, ringWarning, RING_SELLERS } = await import('../compusam/listings.js');
+  const queries = [];
+  const others = [{ seller_id: 's2' }, { seller_id: 's3' }, { seller_id: 's2' }];
+  const ctx = { db: fakeDb(() => others, queries) };
+  const l = { title: 'iPhone 14 Pro Dorado', price: 250, seller_id: 's1', listed_at: '2026-12-14T18:25:00Z' };
+  assert.equal(await sameAdSellers(ctx, 'o1', l), 3);
+  assert.ok(3 >= RING_SELLERS);
+  const f = queries[0].filters;
+  assert.ok(f.some(([p, k, v]) => p === 'eq' && k === 'title' && v === l.title));
+  assert.ok(f.some(([p, k, v]) => p === 'eq' && k === 'price' && v === 250));
+  assert.ok(f.some(([p, k, v]) => p === 'gte' && k === 'listed_at' && v === '2026-12-14T15:25:00.000Z'), 'within 3 hours of it');
+  assert.equal(await sameAdSellers({ db: fakeDb(() => [], []) }, 'o1', l), 1, 'just this seller');
+  assert.match(ringWarning(4), /^⚠ HIGH RISK: the same ad .* 4 different sellers/);
+});
+
+test('scout: searches that find deals come round more often', async () => {
+  const { searchWeights, pickSearches } = await import('../compusam/agents/scout.js');
+  const w = searchWeights(new Map([['ps5', 30], ['iphone 14', 15]]));
+  assert.equal(w.get('ps5'), 3);
+  assert.equal(w.get('iphone 14'), 2);
+  assert.equal(w.get('ipad 9') ?? 1, 1);
+  const now = Date.parse('2026-12-14T22:00:00Z');
+  const at = (min) => new Date(now - min * 60000).toISOString();
+  const searches = [{ id: 'ipad 9', last_run_at: at(4) }, { id: 'ps5', last_run_at: at(2) }, { id: 'iphone 14', last_run_at: at(2.5) }, { id: 'new', last_run_at: null }];
+  // never run first; then ps5 (2 min × 3 = 6) beats iphone 14 (2.5 × 2 = 5) and ipad 9 (4 × 1 = 4)
+  assert.deepEqual(pickSearches(searches, w, now, 3).map(s => s.id), ['new', 'ps5', 'iphone 14']);
+  assert.deepEqual(searchWeights(new Map()).size, 0);
+});
+
+test('auto-send: a hiccup is retried once; a gone listing is dropped; an unconfirmed send never repeats', async () => {
+  const { reportSend } = await import('../compusam/actions.js');
+  const decision = (extra = {}) => ({ id: 'd1', owner_id: 'o1', kind: 'buy', deal_id: 'deal1', title: 'iPhone 15', send_status: 'queued', status: 'approved',
+    payload: { message: 'Hola', listing: { url: 'https://es.wallapop.com/item/live', title: 'iPhone 15' }, ...extra } });
+  const go = async (d, result, route = () => new Response(itemPage(), { status: 200 })) => {
+    const queries = [], logs = [], deals = [];
+    const ctx = {
+      db: fakeDb((q) => (q.table === 'compusam_decisions' && q.op === 'select' ? d : null), queries),
+      log: async (_o, _a, m) => { logs.push(m); }, updateDeal: async (_o, id, p) => { deals.push([id, p]); }, telegram: null,
+    };
+    const out = await withWallapop(route, () => reportSend(ctx, { owner_id: 'o1' }, 'd1', result));
+    const update = queries.find(q => q.table === 'compusam_decisions' && q.op === 'update');
+    return { out, update, logs, deals };
+  };
+  // 1st hiccup: stays queued, tried again
+  const first = await go(decision(), { ok: false, error: 'Frame with ID 0 was removed.' });
+  assert.equal(first.out.retry, true);
+  assert.equal(first.update.body.payload.send_tries, 1);
+  assert.equal(first.update.body.status, undefined, 'not back on the desk');
+  // 2nd hiccup: back on your desk as before
+  const second = await go(decision({ send_tries: 1 }), { ok: false, error: 'Frame with ID 0 was removed.' });
+  assert.equal(second.update.body.status, 'pending');
+  assert.equal(second.update.body.send_status, 'failed');
+  // chat box missing and the listing is gone: dropped, not brought back
+  const gone = await go(decision(), { ok: false, error: 'chat box not found (listing gone, or Wallapop changed its page)' }, () => new Response('', { status: 404 }));
+  assert.equal(gone.out.dropped, true);
+  assert.equal(gone.update.body.status, 'expired');
+  assert.deepEqual(gone.deals[0], ['deal1', { status: 'lost', lost_reason: 'listing deleted on Wallapop' }]);
+  // maybe sent: never retried by itself
+  const unsure = await go(decision(), { ok: false, error: 'could not confirm the message was sent — check the chat' });
+  assert.equal(unsure.update.body.status, 'pending');
+  // blocked (CAPTCHA): never retried
+  const blocked = await go(decision(), { ok: false, blocked: true, error: 'Wallapop is asking for a CAPTCHA / human check' });
+  assert.equal(blocked.update.body.status, 'pending');
+});
+
+test('closer: a fresh big-margin deal is offered at asking; a scam-ring copy is flagged and never auto-sent', async () => {
+  const { closer } = await import('../compusam/agents/closer.js');
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const mk = (id, title, price, seller) => ({ id, url: `https://es.wallapop.com/item/${id}`, title, description: '', model: classify(title).model, condition: 'working',
+    product_type: classify(title).product_type, price, city: 'Madrid', lat: 40.42, lng: -3.70, shippable: true, allows_shipping: true, seller_id: seller, listed_at: ago(5), status: 'shortlisted' });
+  const ps5 = mk('ps5', 'PlayStation 5 Slim 1TB nueva', 370, 'sA');
+  const ring = mk('gold', 'iPhone 14 Pro Dorado', 250, 'sB');
+  const appraisal = (l, resale, score) => ({ listing_id: l.id, agent: 'appraiser', score, expected_net: Math.round(resale - 17 - l.price * 0.9), offer_price: Math.round(l.price * 0.9), walk_away_price: 400, resale_price: resale, costs: 17, comparables: 100, market_price: resale + 20, confidence: 'high', notes: [], listing: l });
+  const candidates = [appraisal(ps5, 675, 560), appraisal(ring, 370, 160)];
+  const queries = [], decided = [], queued = [];
+  const answer = (q) => {
+    if (q.table === 'compusam_appraisals' && q.op === 'select' && q.sel?.startsWith('*')) return candidates;
+    if (q.table === 'compusam_listings' && q.sel === 'seller_id') return q.filters.some(([p, k, v]) => k === 'title' && v === ring.title) ? [{ seller_id: 's2' }, { seller_id: 's3' }] : [];
+    if (q.table === 'compusam_deals' && q.op === 'insert') return { id: `deal-${decided.length}` };
+    if (q.table === 'compusam_decisions' && q.op === 'update' && q.body.send_status === 'queued') queued.push(q);
+    return [];
+  };
+  const ctx = {
+    db: fakeDb(answer, queries), log: async () => {}, rejectListing: async () => {}, updateDeal: async () => {},
+    decide: async (_o, d) => { decided.push(d); return { id: `card-${decided.length}` }; }, todayStartIso: () => ago(600), count: async () => 0,
+  };
+  const company = { owner_id: 'o1', messages_per_day: 30, max_stock_value: 2500, max_buy_price: 400, min_net_flip: 50, home_lat: 40.4168, home_lng: -3.7038, max_pickup_km: 30,
+    autopilot_offers: true, ext_live: true, ext_seen_at: new Date().toISOString() };
+  await withWallapop(() => new Response(itemPage(), { status: 200 }), () => closer.run(ctx, company));
+  const snipe = decided.find(d => d.title === ps5.title);
+  assert.equal(snipe.payload.snipe, true);
+  assert.equal(snipe.payload.numbers.offer, 370, 'full asking price');
+  assert.equal(snipe.expectedNet, 288);
+  assert.match(snipe.payload.message, /370 € que pides/);
+  assert.match(snipe.summary, /^🎯 Still \+€288 at the asking price/);
+  const gold = decided.find(d => d.title === ring.title);
+  assert.match(gold.payload.warnings[0], /same ad .* 3 different sellers/);
+  assert.equal(queued.length, 1, 'only the clean snipe goes to the send queue');
+  assert.equal(queued[0].body.payload.listing.title, ps5.title);
 });
