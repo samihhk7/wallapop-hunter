@@ -501,3 +501,19 @@ test('closer: sold listings leave the desk, and a fresh deal replaces a stale ca
   assert.equal(decided.length, 1);
   assert.equal(decided[0].payload.listing.url, 'https://es.wallapop.com/item/fresh-live');
 });
+
+test('money limit: only deals a seller agreed to count; a "yes" past the limit goes to you', async () => {
+  const { overLimit } = await import('../compusam/inbox.js');
+  const { agreedSpend } = await import('../compusam/context.js');
+  const queries = [];
+  const ctx = { db: fakeDb((q) => q.table === 'compusam_deals' ? [{ agreed_price: 300 }, { agreed_price: null, offer_price: 2000 }] : [], queries) };
+  assert.equal(await agreedSpend(ctx, 'o1'), 2300);
+  const statusFilter = queries[0].filters.find(([p, k]) => p === 'in' && k === 'status');
+  assert.deepEqual(statusFilter[2], ['accepted', 'ready', 'repairing', 'listed'], 'sent offers are not counted');
+  const company = { owner_id: 'o1', max_stock_value: 2500 };
+  const buying = { is_mine: false };
+  assert.equal(await overLimit(ctx, company, buying, { id: 'd' }, { outcome: 'agreed', agreed_price: 300 }), true, '€2,600 > €2,500: to you');
+  assert.equal(await overLimit(ctx, company, buying, { id: 'd' }, { outcome: 'agreed', agreed_price: 150 }), false, '€2,450 fits');
+  assert.equal(await overLimit(ctx, company, buying, { id: 'd' }, { outcome: 'none' }), false, 'not a yes');
+  assert.equal(await overLimit(ctx, company, { is_mine: true }, { id: 'd' }, { outcome: 'agreed', agreed_price: 900 }), false, 'selling never counts');
+});

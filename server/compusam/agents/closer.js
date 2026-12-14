@@ -6,7 +6,7 @@ import { firstOfferMessage } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
 import { processDecision, extensionLive } from '../actions.js';
 import { classify, stillForSale } from '../listings.js';
-import { must } from '../context.js';
+import { must, agreedSpend } from '../context.js';
 
 // Still the product it was valued as, under the current rules? (title AND
 // description: a flip must still read as a working unit)
@@ -37,7 +37,6 @@ const QUEUE_MAX_HOURS = 16;        // Chrome running: queued offers wait out qui
 const OFFER_TTL_HOURS = 24;        // an unanswered offer card expires (the listing has probably moved on)
 const NO_REPLY_DAYS = 5;           // a sent offer with no news is written off (the inbox follows up twice before that)
 
-const COMMITTED = ['offered', 'negotiating', 'accepted', 'ready', 'repairing', 'listed'];
 
 export const closer = {
   name: 'closer',
@@ -153,12 +152,11 @@ export const closer = {
     let held = null;
     let staleCards = null; // loaded the first time a fresh deal finds the desk full
     if (dailyLeft > 0) {
-      // Money CompuSam has committed: offers in flight + what it bought and hasn't
-      // sold yet. Stock that was already in the Vault before CompuSam doesn't
-      // count — the limit is on what the team spends, not on your existing stock.
-      const flying = must(await ctx.db.from('compusam_deals').select('offer_price, agreed_price')
-        .eq('owner_id', owner).in('status', COMMITTED), 'load committed deals') || [];
-      let committed = flying.reduce((a, d) => a + (Number(d.agreed_price ?? d.offer_price) || 0), 0);
+      // Your money limit counts deals a seller agreed to and that aren't sold yet
+      // (offers merely sent don't: most sellers never say yes). Stock that was in
+      // the Vault before CompuSam doesn't count either. Once agreed deals reach
+      // the limit, new offers wait; a "yes" that would go past it comes to you.
+      const committed = await agreedSpend(ctx, owner);
 
       const candidates = must(await ctx.db.from('compusam_appraisals')
         .select('*, listing:compusam_listings!inner(*)')
@@ -180,7 +178,7 @@ export const closer = {
         }
         if (l.seller_id && contacted.has(l.seller_id)) continue;
         if (committed + Number(a.offer_price) > company.max_stock_value) {
-          held = `Holding offers: CompuSam has €${Math.round(committed)} tied up (limit €${company.max_stock_value})`;
+          held = `Holding offers: €${Math.round(committed)} in agreed deals not sold yet (limit €${company.max_stock_value})`;
           break;
         }
         const warnings = (a.notes || []).filter(n => n.startsWith('⚠'));
@@ -250,7 +248,6 @@ export const closer = {
         } else {
           deskFree--;
         }
-        committed += Number(a.offer_price);
         if (l.seller_id) contacted.add(l.seller_id);
         proposed++;
       }

@@ -14,7 +14,7 @@ import { brainReady, draftReply, AI_BUDGET_USD, checkBrain } from './brain.js';
 import { shortName } from './negotiation.js';
 import { round5 } from './valuation.js';
 import { fetchWallapopItemPage } from '../wallapop.js';
-import { must } from './context.js';
+import { must, agreedSpend } from './context.js';
 
 const HOUR = 3600000;
 const FIRST_SYNC_WINDOW = 12 * HOUR;   // first time a chat is seen: only answer messages this recent
@@ -348,6 +348,10 @@ async function answerChat(ctx, company, conv, spend = null) {
 
   if (out.action === 'needs_you') {
     await toYou(ctx, company, conv, history, out);
+  } else if (out.action === 'reply' && await overLimit(ctx, company, conv, deal, out)) {
+    // A seller saying yes commits your money: past your limit, that's your call
+    const agreed = Math.round(Number(out.agreed_price));
+    await toYou(ctx, company, conv, history, { ...out, why: `the seller agreed at €${agreed}, but your agreed deals would go past your €${company.max_stock_value} limit. The reply is ready if you want it` });
   } else if (out.action === 'reply') {
     await queueReply(ctx, company, conv, { message: out.reply, outcome: out.outcome, agreed_price: out.agreed_price, our_price: out.our_price, their_price: out.their_price, their, note: out.note });
   } else if (out.outcome === 'lost' && deal && !conv.is_mine) {
@@ -355,6 +359,14 @@ async function answerChat(ctx, company, conv, spend = null) {
     await ctx.log(owner, 'inbox', `“${shortName(conv.item_title)}”: ${out.note || 'the seller is out'}. Deal closed.`, { deal_id: deal.id });
   }
   return markHandled(ctx, conv, history, { note: String(out.note || out.why || '').slice(0, 300) || null });
+}
+
+// Buying, the seller says yes, and the deals already agreed + this one would go
+// past your money limit
+export async function overLimit(ctx, company, conv, deal, out) {
+  if (conv.is_mine || !deal || out.outcome !== 'agreed') return false;
+  const tied = await agreedSpend(ctx, company.owner_id);
+  return tied + (Number(out.agreed_price) || 0) > Number(company.max_stock_value);
 }
 
 function factsFor(company, conv, deal, listing) {

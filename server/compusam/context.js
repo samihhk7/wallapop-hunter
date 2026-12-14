@@ -6,6 +6,15 @@ export function must({ data, error }, what) {
   return data;
 }
 
+// Money the team has actually committed: deals a seller agreed to that aren't
+// sold yet. Offers merely sent don't count — most sellers never say yes.
+export const AGREED_DEALS = ['accepted', 'ready', 'repairing', 'listed'];
+export async function agreedSpend(ctx, ownerId) {
+  const rows = must(await ctx.db.from('compusam_deals').select('agreed_price, offer_price')
+    .eq('owner_id', ownerId).in('status', AGREED_DEALS), 'load agreed deals') || [];
+  return rows.reduce((a, d) => a + (Number(d.agreed_price ?? d.offer_price) || 0), 0);
+}
+
 export function makeContext(db, { telegram = null, appUrl = '' } = {}) {
   const ctx = {
     db,

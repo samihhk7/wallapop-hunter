@@ -578,7 +578,7 @@ const FIELDS: { key: keyof Company; label: string; hint: string; step?: number }
   { key: 'min_net_flip', label: 'Profit floor per flip (€)', hint: 'Appraiser ignores anything below this' },
   { key: 'min_net_repair', label: 'Profit floor per repair (€)', hint: 'Repairs take your time — keep this higher' },
   { key: 'max_buy_price', label: 'Most you pay for one item (€)', hint: '' },
-  { key: 'max_stock_value', label: 'Most money CompuSam ties up (€)', hint: 'Its offers in flight + what it bought and hasn’t sold. Your older Vault stock doesn’t count' },
+  { key: 'max_stock_value', label: 'Most money CompuSam ties up (€)', hint: 'Deals a seller agreed to, until they sell. Offers that are only sent don’t count, and a “yes” that would go past this comes to you. Your older Vault stock doesn’t count' },
   { key: 'messages_per_day', label: 'New offers per day', hint: 'Replies and follow-ups are unlimited' },
   { key: 'sell_floor_pct', label: 'Lowest selling price (share)', hint: '0.9 = the team may come down 10% from your listed price', step: 0.01 },
   { key: 'max_pickup_km', label: 'Pickup radius (km)', hint: 'Further away → buy with shipping' },
