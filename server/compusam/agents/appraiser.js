@@ -53,7 +53,7 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
 
   // ── Stage 2: the item page ──
   const live = await fetchWallapopItemPage(listing.url).catch(() => null);
-  if (live?.notFound || live?.isSold || live?.isReserved) return reject(ctx, owner, listing, 'already reserved or sold');
+  if (live?.notFound || live?.isSold || live?.isReserved || live?.isExpired) return reject(ctx, owner, listing, 'already reserved or sold');
 
   if (live) {
     // Exact storage → compare with the same storage only (a 256 GB iPhone isn't a 128 GB one)
@@ -136,6 +136,7 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
     liquidity: value.liquidity,
     days_to_sell: value.daysToSell,
     notes,
+    created_at: new Date().toISOString(), // when it was last valued (a price drop re-values it)
   }, { onConflict: 'listing_id' }), 'save appraisal');
   must(await ctx.db.from('compusam_listings').update({ status: 'shortlisted' }).eq('id', listing.id), 'shortlist');
 
@@ -149,7 +150,7 @@ export async function shortlistIfProfitable(ctx, company, listing, { agent, valu
 
 export const appraiser = {
   name: 'appraiser',
-  every: 30_000,
+  every: 15_000,
   startDelay: 15_000,
   async run(ctx, company) {
     const owner = company.owner_id;

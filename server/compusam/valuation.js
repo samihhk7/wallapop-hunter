@@ -78,6 +78,7 @@ export function notTheDevice(title, type) {
     .replace(/\b(pantalla|cristal|tapa|trasera)\s+(rot[oa]|rajad[oa]|partid[oa])\b/g, 'rota')
     .replace(/\b\d+\s*(gb|tb)\b|\b(19|20)\d\d\b/g, ' ')                                // "256GB iPhone 13", "2020 MacBook Pro"
     .replace(/\+\s*\d*\s*(juegos?|videojuegos?|mandos?|accesorios|extras|fundas?)\b/g, ' '); // "+15 juegos! Nintendo Switch"
+  if (/\p{L}/u.test(lead.replace(/[a-z]/g, ''))) return true;                         // "金属丝 ps5": words in another script
   if (lead.split(/[^a-z0-9]+/).filter(Boolean).some(w => !LEAD_WORDS.has(w))) return true;
   const rest = t.slice(m.index + m[0].length);
   const o = AFTER[type]?.exec(rest);

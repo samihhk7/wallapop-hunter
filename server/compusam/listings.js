@@ -1,6 +1,6 @@
 // Turning Wallapop results into rows, and finding comparable listings to price
 // against. Shared by Scout, Appraiser and Fixer.
-import { scrapeWallapop } from '../wallapop.js';
+import { scrapeWallapop, fetchWallapopItemPage } from '../wallapop.js';
 import { productTypeOf, modelAndVariant, isBroken, marketValue, damageIn, redFlag } from './valuation.js';
 import { must } from './context.js';
 
@@ -58,6 +58,19 @@ export async function reclassifyAll(ctx, ownerId) {
     from += rows.length;
   }
   return changed;
+}
+
+// Is the listing still up on Wallapop? Good deals go in minutes, so an offer is
+// looked up again before it reaches your desk and while it waits there.
+// up: true | false | null (Wallapop couldn't be asked: never treated as gone).
+export async function stillForSale(url) {
+  const live = await fetchWallapopItemPage(url).catch(() => null);
+  if (!live) return { up: null };
+  if (live.notFound) return { up: false, why: 'deleted' };
+  if (live.isSold) return { up: false, why: 'sold' };
+  if (live.isReserved) return { up: false, why: 'reserved' };
+  if (live.isExpired) return { up: false, why: 'expired' };
+  return { up: true, live };
 }
 
 export function listingRow(item, ownerId, { searchId = null, kind = 'flip' } = {}) {

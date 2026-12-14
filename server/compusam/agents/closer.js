@@ -5,7 +5,7 @@ import { isAccessoryListing } from '../../wallapop.js';
 import { firstOfferMessage } from '../negotiation.js';
 import { logisticsFor } from '../routing.js';
 import { processDecision, extensionLive } from '../actions.js';
-import { classify } from '../listings.js';
+import { classify, stillForSale } from '../listings.js';
 import { must } from '../context.js';
 
 // Still the product it was valued as, under the current rules? (title AND
@@ -16,10 +16,19 @@ const isGenuine = (l, kind = 'flip') => {
   return c.model === l.model && (kind === 'repair' || c.condition === 'working');
 };
 
-// Rank: the appraisal's deal score, with a boost for listings under an hour old —
-// on Wallapop the good ones go in minutes.
-const rank = (a) => (Number(a.score) || Number(a.expected_net) || 0) *
-  (a.listing?.listed_at && Date.now() - new Date(a.listing.listed_at).getTime() < 3600000 ? 1.25 : 1);
+// Rank: the appraisal's deal score, weighted by how fresh the listing is — on
+// Wallapop the good ones go in minutes, so a deal posted just now beats an older one.
+const ageMinutes = (l) => l?.listed_at ? (Date.now() - new Date(l.listed_at).getTime()) / 60000 : Infinity;
+const freshness = (min) => min < 30 ? 1.5 : min < 120 ? 1.25 : min < 720 ? 1 : 0.8;
+const rank = (a) => (Number(a.score) || Number(a.expected_net) || 0) * freshness(ageMinutes(a.listing));
+
+const ON_DESK = 'status.eq.pending,and(status.eq.approved,send_status.eq.queued)'; // on your desk, or queued to send
+const CHECK_EVERY_MIN = 10;        // each offer on the desk or in the queue is looked up on Wallapop again this often
+const CHECKS_PER_TICK = 4;
+const FRESH_MINUTES = 90;          // a deal posted this recently may take the place of a stale card on a full desk
+const STALE_CARD_HOURS = 3;
+const SHORTLIST_MAX_HOURS = 24;    // a shortlisted deal not offered within a day is gone by now
+const lastChecked = new Map();     // decision id → when it was last looked up on Wallapop
 
 const MAX_PENDING_OFFERS = 8;      // offers waiting on your desk at once
 const MAX_QUEUED_OFFERS = 5;       // autopilot: offers waiting for the extension at once (kept fresh)
@@ -32,7 +41,7 @@ const COMMITTED = ['offered', 'negotiating', 'accepted', 'ready', 'repairing', '
 
 export const closer = {
   name: 'closer',
-  every: 30_000,
+  every: 20_000,
   startDelay: 35_000,
   async run(ctx, company) {
     const owner = company.owner_id;
@@ -58,19 +67,50 @@ export const closer = {
     // a PlayStation Portal) and withdraw the ones that fail. An offer you queued
     // yourself is your call and is left alone.
     const onDesk = must(await ctx.db.from('compusam_decisions')
-      .select('id, deal_id, kind, status, autopilot:payload->autopilot, deal:compusam_deals!inner(kind, listing:compusam_listings!inner(id, title, description, model))')
+      .select('id, deal_id, kind, status, autopilot:payload->autopilot, deal:compusam_deals!inner(kind, listing:compusam_listings!inner(id, url, title, description, model))')
       .eq('owner_id', owner).in('kind', ['buy', 'repair'])
-      .or('status.eq.pending,and(status.eq.approved,send_status.eq.queued)'), 'load desk') || [];
+      .or(ON_DESK), 'load desk') || [];
+    const withdrawn = new Set();
     for (const d of onDesk) {
       const l = d.deal?.listing;
       if (d.status === 'approved' && d.autopilot !== true) continue;
       if (!l || isGenuine(l, d.deal?.kind)) continue;
       must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true, send_status: null }).eq('id', d.id), 'withdraw');
+      withdrawn.add(d.id);
       await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: 'not the product it was valued as' });
       await ctx.rejectListing(owner, l.id, 'not the product it was valued as (accessory or other model)');
       await ctx.telegram?.markAnswered(company, d.id, '↩ Withdrawn');
       await ctx.log(owner, 'closer', `Withdrew the offer for “${l.title}” — it isn't the product it was valued as.`);
     }
+
+    // 2d. Still for sale? Every offer on your desk or in the send queue is looked
+    // up on Wallapop again every 10 minutes; sold, reserved and deleted ones go.
+    const deskIds = new Set(onDesk.map(d => d.id));
+    for (const id of lastChecked.keys()) if (!deskIds.has(id)) lastChecked.delete(id);
+    const due = onDesk.filter(d => d.deal?.listing && !withdrawn.has(d.id) && now - (lastChecked.get(d.id) || 0) > CHECK_EVERY_MIN * 60000)
+      .sort((a, b) => (lastChecked.get(a.id) || 0) - (lastChecked.get(b.id) || 0))
+      .slice(0, CHECKS_PER_TICK);
+    for (const d of due) {
+      lastChecked.set(d.id, Date.now());
+      const l = d.deal.listing;
+      const s = await stillForSale(l.url);
+      if (s.up !== false) continue;
+      // Only if it's still waiting (you may have just answered it)
+      const gone = must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true, send_status: null })
+        .eq('id', d.id).or(ON_DESK).select('id'), 'withdraw sold offer') || [];
+      if (!gone.length) continue;
+      await ctx.updateDeal(owner, d.deal_id, { status: 'lost', lost_reason: `listing ${s.why} on Wallapop` });
+      await ctx.rejectListing(owner, l.id, `no longer for sale (${s.why})`);
+      await ctx.telegram?.markAnswered(company, d.id, `🚫 Gone: ${s.why} on Wallapop`);
+      await ctx.log(owner, 'closer', `“${l.title}” was ${s.why} on Wallapop — took it ${d.status === 'approved' ? 'out of the send queue' : 'off your desk'}.`);
+    }
+
+    // 2e. Shortlisted deals that never became an offer within a day: gone by now
+    const oldShortlist = must(await ctx.db.from('compusam_appraisals')
+      .select('listing_id, listing:compusam_listings!inner(status)')
+      .eq('owner_id', owner).eq('listing.status', 'shortlisted')
+      .lt('created_at', new Date(now - SHORTLIST_MAX_HOURS * 3600000).toISOString()).limit(100), 'load old shortlist') || [];
+    for (const a of oldShortlist) await ctx.rejectListing(owner, a.listing_id, `shortlisted over ${SHORTLIST_MAX_HOURS} h ago and never offered`);
 
     // 2c. Queued offers the extension never got to: back to your desk. With Chrome
     // closed, after 3 h. With it running they're only waiting for quiet hours or the
@@ -96,19 +136,23 @@ export const closer = {
 
     // 4. New offers, within the limits. Autopilot (extension live): clean offers go
     // straight to the send queue; ones with a ⚠ risk flag still come to you.
+    // Freshest deals first, each looked up on Wallapop right before it's offered.
     const autopilot = company.autopilot_offers && extensionLive(company);
     const pendingOffers = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('status', 'pending').in('kind', ['buy', 'repair']));
     const queuedOffers = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('status', 'approved').eq('send_status', 'queued').in('kind', ['buy', 'repair']));
-    const madeToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).in('kind', ['buy', 'repair']).gte('created_at', ctx.todayStartIso(now)));
-    const room = Math.min(
-      company.messages_per_day - madeToday,
-      autopilot ? MAX_QUEUED_OFFERS - queuedOffers : MAX_PENDING_OFFERS - pendingOffers,
-    );
+    // Cards withdrawn because the listing went (or made way for a fresher deal) don't use up the day
+    const madeToday = await ctx.count('compusam_decisions', q => q.eq('owner_id', owner).in('kind', ['buy', 'repair']).neq('status', 'expired').gte('created_at', ctx.todayStartIso(now)));
+    const dailyLeft = company.messages_per_day - madeToday;
+    let deskFree = MAX_PENDING_OFFERS - pendingOffers;
+    let queueFree = autopilot ? MAX_QUEUED_OFFERS - queuedOffers : 0;
 
     let proposed = 0;
     let autoQueued = 0;
+    let goneFirst = 0;
+    let replaced = 0;
     let held = null;
-    if (room > 0) {
+    let staleCards = null; // loaded the first time a fresh deal finds the desk full
+    if (dailyLeft > 0) {
       // Money CompuSam has committed: offers in flight + what it bought and hasn't
       // sold yet. Stock that was already in the Vault before CompuSam doesn't
       // count — the limit is on what the team spends, not on your existing stock.
@@ -119,7 +163,7 @@ export const closer = {
       const candidates = must(await ctx.db.from('compusam_appraisals')
         .select('*, listing:compusam_listings!inner(*)')
         .eq('owner_id', owner).eq('listing.status', 'shortlisted')
-        .order('score', { ascending: false, nullsFirst: false }).limit(room * 4), 'load shortlist') || [];
+        .order('created_at', { ascending: false }).limit(60), 'load shortlist') || [];
       candidates.sort((a, b) => rank(b) - rank(a));
 
       // Sellers already contacted in the last 24 h
@@ -128,7 +172,7 @@ export const closer = {
       const contacted = new Set(recent.map(r => r.listing?.seller_id).filter(Boolean));
 
       for (const a of candidates) {
-        if (proposed >= room) break;
+        if (proposed >= dailyLeft) break;
         const l = a.listing;
         if (!isGenuine(l, a.agent === 'fixer' ? 'repair' : 'flip')) {
           await ctx.rejectListing(owner, l.id, 'not the product it was valued as (accessory or other model)');
@@ -140,8 +184,39 @@ export const closer = {
           break;
         }
         const warnings = (a.notes || []).filter(n => n.startsWith('⚠'));
-        // Autopilot: a flagged offer needs a free spot on your desk
-        if (autopilot && warnings.length && pendingOffers + (proposed - autoQueued) >= MAX_PENDING_OFFERS) continue;
+        const toQueue = autopilot && !warnings.length;
+        // No free spot: a deal posted in the last 90 minutes may take the place of
+        // the oldest card that has waited 3+ hours on your desk.
+        let bump = null;
+        if (toQueue ? queueFree <= 0 : deskFree <= 0) {
+          if (toQueue || ageMinutes(l) >= FRESH_MINUTES) continue;
+          staleCards ??= must(await ctx.db.from('compusam_decisions')
+            .select('id, deal_id, title, deal:compusam_deals(listing_id)')
+            .eq('owner_id', owner).eq('status', 'pending').in('kind', ['buy', 'repair'])
+            .lt('created_at', new Date(now - STALE_CARD_HOURS * 3600000).toISOString())
+            .order('created_at', { ascending: true }).limit(MAX_PENDING_OFFERS), 'load stale cards') || [];
+          bump = staleCards.shift();
+          if (!bump) continue;
+        }
+        // Still for sale? (it may have waited on the shortlist)
+        const s = await stillForSale(l.url);
+        if (s.up === false) {
+          await ctx.rejectListing(owner, l.id, `no longer for sale (${s.why}) before an offer went out`);
+          if (bump) staleCards.unshift(bump);
+          goneFirst++;
+          continue;
+        }
+        if (bump) {
+          const out = must(await ctx.db.from('compusam_decisions').update({ status: 'expired', processed: true })
+            .eq('id', bump.id).eq('status', 'pending').select('id'), 'replace stale card') || [];
+          if (!out.length) continue; // you answered it meanwhile
+          if (bump.deal_id) await ctx.updateDeal(owner, bump.deal_id, { status: 'lost', lost_reason: 'made way for a fresher deal' });
+          if (bump.deal?.listing_id) await ctx.rejectListing(owner, bump.deal.listing_id, 'waited on your desk; made way for a fresher deal');
+          await ctx.telegram?.markAnswered(company, bump.id, '↪ Replaced by a fresher deal');
+          await ctx.log(owner, 'closer', `Took “${bump.title}” off your desk after ${STALE_CARD_HOURS}+ hours to make way for “${l.title}”, posted ${Math.round(ageMinutes(l))} min ago.`);
+          deskFree++;
+          replaced++;
+        }
         const lg = logisticsFor(l, company);
         const kind = a.agent === 'fixer' ? 'repair' : 'buy';
         const deal = must(await ctx.db.from('compusam_deals').insert({
@@ -165,24 +240,29 @@ export const closer = {
           expiresAt: new Date(now.getTime() + OFFER_TTL_HOURS * 3600000).toISOString(),
           payload,
         });
-        if (autopilot && !warnings.length) {
+        if (s.up) lastChecked.set(card.id, Date.now());
+        if (toQueue) {
           // Marked as the autopilot's, so later rule changes may withdraw it (never one you queued yourself)
           must(await ctx.db.from('compusam_decisions').update({ status: 'approved', decided_at: new Date().toISOString(), send_status: 'queued', notified: true, payload: { ...payload, autopilot: true } })
             .eq('id', card.id), 'queue autopilot offer');
           autoQueued++;
+          queueFree--;
+        } else {
+          deskFree--;
         }
         committed += Number(a.offer_price);
         if (l.seller_id) contacted.add(l.seller_id);
         proposed++;
       }
     }
+    if (goneFirst) await ctx.log(owner, 'closer', `${goneFirst} shortlisted deal${goneFirst > 1 ? 's were' : ' was'} already sold, reserved or deleted on Wallapop — skipped.`);
 
     const offeredToday = await ctx.count('compusam_deals', q => q.eq('owner_id', owner).neq('status', 'proposed').gte('updated_at', ctx.todayStartIso(now)));
     const negotiating = await ctx.count('compusam_deals', q => q.eq('owner_id', owner).eq('status', 'negotiating'));
     return {
       line: autoQueued ? `Sent ${autoQueued} offer${autoQueued > 1 ? 's' : ''} to the auto-send queue${proposed > autoQueued ? `, ${proposed - autoQueued} flagged for you` : ''}`
         : proposed ? `Drafted ${proposed} offer${proposed > 1 ? 's' : ''} for your desk` : held ? held : pendingOffers ? `Waiting for your OK on ${pendingOffers} offer${pendingOffers > 1 ? 's' : ''}` : 'Nothing worth an offer right now',
-      stats: { waiting: pendingOffers + proposed - autoQueued, drafted_today: madeToday + proposed, active_today: offeredToday, negotiating, queued: queuedOffers + autoQueued },
+      stats: { waiting: pendingOffers - replaced + proposed - autoQueued, drafted_today: madeToday + proposed, active_today: offeredToday, negotiating, queued: queuedOffers + autoQueued },
     };
   },
 };

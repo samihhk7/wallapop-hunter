@@ -4,13 +4,14 @@ import { scrapeWallapop } from '../../wallapop.js';
 import { listingRow, saveListings, isServiceable } from '../listings.js';
 import { must } from '../context.js';
 
-// Two searches a minute: 19 searches come round about every 10 minutes, roughly
-// 120 Wallapop requests an hour from Scout.
+// Two searches every 20 seconds: 19 searches come round about every 3 minutes
+// (was 10), roughly 360 Wallapop requests an hour from Scout. Each one reads the
+// newest listings first, so a deal is seen a few minutes after it's posted.
 const SEARCHES_PER_TICK = 2;
 
 export const scout = {
   name: 'scout',
-  every: 60_000,
+  every: 20_000,
   startDelay: 3_000,
   async run(ctx, company) {
     const owner = company.owner_id;

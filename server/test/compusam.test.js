@@ -367,3 +367,137 @@ test('a console banned from online play is never a candidate', () => {
   assert.match(redFlag('PS5 SLIM DIGITAL 825GB BANEADA 14.1') || '', /banned/);
   assert.equal(redFlag('PS5 Slim Digital 825GB como nueva'), null);
 });
+
+test('words in another script before the product name: not the device', () => {
+  assert.equal(notTheDevice('金属丝 ps5', 'ps5'), true);
+  assert.equal(notTheDevice('Liquidación iPhone 13', 'iphone'), false, 'accents are fine');
+});
+
+// ─── Still for sale? ────────────────────────────────────────
+import { stillForSale, classify } from '../compusam/listings.js';
+import { config as wallapopConfig, _resetForTests as resetWallapop } from '../wallapop.js';
+
+const itemPage = (flags = {}) => `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+  props: { pageProps: { item: { title: 'x', flags: { reserved: false, sold: false, expired: false, ...flags } }, itemSeller: {} } },
+})}</script></html>`;
+
+async function withWallapop(route, fn) {
+  const realFetch = globalThis.fetch;
+  const saved = { ...wallapopConfig };
+  Object.assign(wallapopConfig, { retries: 0, backoffMs: 1, timeoutMs: 500 });
+  resetWallapop();
+  globalThis.fetch = async (url) => route(String(url));
+  try { return await fn(); } finally { globalThis.fetch = realFetch; Object.assign(wallapopConfig, saved); resetWallapop(); }
+}
+
+test('still for sale: deleted, sold, reserved and expired listings are gone; an unanswered check is not', async () => {
+  await withWallapop((url) => {
+    if (url.endsWith('/deleted')) return new Response('', { status: 404 });
+    if (url.endsWith('/sold')) return new Response(itemPage({ sold: true }), { status: 200 });
+    if (url.endsWith('/reserved')) return new Response(itemPage({ reserved: true }), { status: 200 });
+    if (url.endsWith('/expired')) return new Response(itemPage({ expired: true }), { status: 200 });
+    if (url.endsWith('/down')) return new Response('', { status: 503 });
+    return new Response(itemPage(), { status: 200 });
+  }, async () => {
+    const at = (p) => stillForSale(`https://es.wallapop.com/item/${p}`);
+    assert.deepEqual(await at('deleted'), { up: false, why: 'deleted' });
+    assert.equal((await at('sold')).why, 'sold');
+    assert.equal((await at('reserved')).why, 'reserved');
+    assert.equal((await at('expired')).why, 'expired');
+    assert.equal((await at('down')).up, null, 'Wallapop not answering is not "gone"');
+    assert.equal((await at('live')).up, true);
+  });
+});
+
+// A stand-in for Supabase: records every query, answers from `answer(query)`.
+function fakeDb(answer, queries) {
+  return {
+    from(table) {
+      const q = { table, op: 'select', sel: null, body: null, filters: [], returning: false, single: false };
+      queries.push(q);
+      const b = new Proxy({}, {
+        get(_, prop) {
+          if (prop === 'then') return (ok, ko) => Promise.resolve().then(() => ({ data: answer(q) ?? null, error: null })).then(ok, ko);
+          return (...args) => {
+            if (prop === 'select' && q.op === 'select') q.sel = args[0];
+            else if (prop === 'select') q.returning = true;
+            else if (['insert', 'update', 'upsert', 'delete'].includes(prop)) { q.op = prop; q.body = args[0]; }
+            else if (prop === 'single' || prop === 'maybeSingle') q.single = true;
+            else q.filters.push([prop, ...args]);
+            return b;
+          };
+        },
+      });
+      return b;
+    },
+  };
+}
+
+test('closer: sold listings leave the desk, and a fresh deal replaces a stale card on a full desk', async () => {
+  const { closer } = await import('../compusam/agents/closer.js');
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const title = 'PlayStation 5 Slim 1TB';
+  const { model } = classify(title);
+  const listing = (id, minutesOld) => ({ id, url: `https://es.wallapop.com/item/${id}`, title, description: '', model, condition: 'working',
+    product_type: 'ps5', price: 300, city: 'Madrid', lat: 40.42, lng: -3.70, shippable: true, allows_shipping: true, seller_id: `seller-${id}`, listed_at: ago(minutesOld), status: 'shortlisted' });
+  const appraisal = (l, score) => ({ listing_id: l.id, agent: 'appraiser', score, expected_net: 60, offer_price: 270, walk_away_price: 290, resale_price: 380, costs: 20, comparables: 30, market_price: 400, confidence: 'high', notes: ['⚠ 30% under the usual price'], listing: l });
+  const onDesk = [
+    { id: 'card-dead', deal_id: 'deal-dead', kind: 'buy', status: 'pending', autopilot: null, deal: { kind: 'flip', listing: listing('dead', 300) } },
+    { id: 'card-live', deal_id: 'deal-live', kind: 'buy', status: 'pending', autopilot: null, deal: { kind: 'flip', listing: listing('live', 300) } },
+  ];
+  const candidates = [
+    appraisal(listing('old-deal', 600), 600),       // 10 h old: no room for it on a full desk
+    appraisal(listing('fresh-sold', 10), 500),      // fresh but already sold: skipped
+    appraisal(listing('fresh-live', 12), 400),      // fresh and live: replaces the stale card
+  ];
+  const stale = [{ id: 'card-stale', deal_id: 'deal-stale', title: 'Old card', deal: { listing_id: 'stale-listing' } }];
+  const queries = [];
+  const answer = (q) => {
+    if (q.table === 'compusam_decisions' && q.op === 'select') {
+      if (q.sel?.startsWith('id, deal_id, kind, status, autopilot')) return onDesk;
+      if (q.sel?.includes('deal:compusam_deals(listing_id)')) return stale;
+      return [];
+    }
+    if (q.table === 'compusam_decisions' && q.op === 'update' && q.returning) return [{ id: 'x' }];
+    if (q.table === 'compusam_appraisals' && q.op === 'select' && q.sel?.startsWith('*')) return candidates;
+    if (q.table === 'compusam_deals' && q.op === 'insert') return { id: 'deal-new' };
+    return [];
+  };
+  const logs = [], rejected = [], decided = [], deals = [];
+  const ctx = {
+    db: fakeDb(answer, queries),
+    log: async (_o, _a, m) => { logs.push(m); },
+    rejectListing: async (_o, id, why) => { rejected.push([id, why]); },
+    updateDeal: async (_o, id, patch) => { deals.push([id, patch]); },
+    decide: async (_o, d) => { decided.push(d); return { id: 'card-new' }; },
+    todayStartIso: () => ago(600),
+    // desk: 8 waiting (full), nothing queued, 3 made today
+    count: async (_t, fn) => {
+      const f = []; const b = new Proxy({}, { get: (_, p) => (...a) => { f.push([p, ...a]); return b; } }); fn(b);
+      if (f.some(([p, k, v]) => p === 'gte' && k === 'created_at')) return 3;
+      if (f.some(([p, k, v]) => p === 'eq' && k === 'status' && v === 'pending')) return 8;
+      return 0;
+    },
+  };
+  const company = { owner_id: 'o1', messages_per_day: 30, max_stock_value: 2500, max_buy_price: 400, home_lat: 40.4168, home_lng: -3.7038, max_pickup_km: 30, autopilot_offers: true, ext_live: false };
+  const fetched = [];
+  await withWallapop((url) => {
+    fetched.push(url.split('/').pop());
+    return /dead|sold/.test(url) ? new Response('', { status: 404 }) : new Response(itemPage(), { status: 200 });
+  }, () => closer.run(ctx, company));
+
+  // the sold card on the desk is withdrawn; the live one stays
+  const withdrawn = queries.filter(q => q.table === 'compusam_decisions' && q.op === 'update' && q.body.status === 'expired');
+  assert.ok(withdrawn.some(q => q.filters.some(([p, k, v]) => p === 'eq' && k === 'id' && v === 'card-dead')), 'sold card withdrawn');
+  assert.ok(!withdrawn.some(q => q.filters.some(([p, k, v]) => p === 'eq' && k === 'id' && v === 'card-live')), 'live card stays');
+  assert.ok(logs.some(m => /was deleted on Wallapop — took it off your desk/.test(m)), logs.join('\n'));
+  assert.deepEqual(deals.find(([id]) => id === 'deal-dead')?.[1], { status: 'lost', lost_reason: 'listing deleted on Wallapop' });
+  // the 10-hour-old deal was never even looked up: no room for it
+  assert.ok(!fetched.includes('old-deal'));
+  // the fresh-but-sold deal is rejected, the fresh live one replaces the stale card
+  assert.ok(rejected.some(([id, why]) => id === 'fresh-sold' && /no longer for sale/.test(why)));
+  assert.ok(withdrawn.some(q => q.filters.some(([p, k, v]) => p === 'eq' && k === 'id' && v === 'card-stale')), 'stale card replaced');
+  assert.ok(logs.some(m => /to make way for/.test(m)));
+  assert.equal(decided.length, 1);
+  assert.equal(decided[0].payload.listing.url, 'https://es.wallapop.com/item/fresh-live');
+});

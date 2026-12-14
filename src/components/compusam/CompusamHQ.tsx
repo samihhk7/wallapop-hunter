@@ -12,10 +12,10 @@ import {
 } from '../../lib/compusam';
 
 const AGENTS: Record<string, { role: string; color: string; job: string; stats: [string, string][] }> = {
-  scout:     { role: 'Searcher', color: '#8b7cf6', job: 'Runs your saved searches newest-first, around the clock, so good deals are seen minutes after they go up.', stats: [['new_today', 'new today'], ['searches', 'searches']] },
+  scout:     { role: 'Searcher', color: '#8b7cf6', job: 'Runs your saved searches newest-first, around the clock (every search about every 3 minutes), so good deals are seen minutes after they go up.', stats: [['new_today', 'new today'], ['searches', 'searches']] },
   appraiser: { role: 'Scanner', color: '#5eb3f6', job: 'Values each listing against the same model, storage and condition — reserved ones count as real demand — and keeps the ones that clear your floor.', stats: [['appraised_today', 'valued today'], ['worth_it_today', 'worth it']] },
   fixer:     { role: 'Repair hunter', color: '#f5b14c', job: 'Broken listings with an easy fix and a known part price. No board work, no locked devices.', stats: [['broken_today', 'broken seen'], ['easy_repairs_today', 'easy repairs']] },
-  closer:    { role: 'Negotiator', color: '#4ade80', job: 'Writes offers in Spanish, never above the walk-away price. On autopilot they go out by themselves, up to your daily limit; risk-flagged ones come to you.', stats: [['queued', 'queued to send'], ['negotiating', 'negotiating']] },
+  closer:    { role: 'Negotiator', color: '#4ade80', job: 'Writes offers in Spanish, never above the walk-away price, freshest deals first. Checks every offer is still for sale before and while it waits. On autopilot they go out by themselves, up to your daily limit; risk-flagged ones come to you.', stats: [['queued', 'queued to send'], ['negotiating', 'negotiating']] },
   inbox:     { role: 'Chat manager', color: '#facc15', job: 'Runs your Wallapop inbox: answers sellers and buyers within your price limits, follows up when they go quiet, and sends you only what needs you.', stats: [['replied_today', 'replies today'], ['ai_usd', '$ AI this month (cap $5)']] },
   dispatch:  { role: 'Logistics', color: '#2dd4bf', job: 'Groups pickups near each other in Madrid into one run, or tells you to buy with shipping instead.', stats: [['waiting', 'to group'], ['to_ship', 'to ship']] },
   lister:    { role: 'Seller', color: '#f472b6', job: 'Files what you buy in the Vault, writes the resale listing, and suggests a price drop when stock sits.', stats: [['listed', 'listed'], ['preparing', 'preparing']] },
@@ -359,8 +359,13 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
         <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md text-void" style={{ background: KIND_COLOR[d.kind] }}>{KIND_LABEL[d.kind]}</span>
         <span className="text-sm text-ink2">from <b className="text-ink">{d.agent[0].toUpperCase() + d.agent.slice(1)}</b></span>
         {p.listing?.city && <span className="text-sm text-inksoft">{p.listing.city}{p.km != null ? ` · ${p.km} km` : ''}</span>}
-        <span className="text-sm text-inksoft">{ago(d.created_at)}</span>
-        {net && <span className="ml-auto font-display font-bold text-lg text-green-400">{net}</span>}
+        {p.listing?.listed_at && (d.kind === 'buy' || d.kind === 'repair') ? (
+          // How long the listing has been up: the fresh ones are the ones that sell
+          <span className={`text-sm ${Date.now() - new Date(p.listing.listed_at).getTime() < 3600000 ? 'text-green-400 font-semibold' : 'text-inksoft'}`}>
+            posted {ago(p.listing.listed_at)}
+          </span>
+        ) : <span className="text-sm text-inksoft">{ago(d.created_at)}</span>}
+        {net &&<span className="ml-auto font-display font-bold text-lg text-green-400">{net}</span>}
       </div>
       <div className="flex gap-3">
         {p.listing?.image && <img src={p.listing.image} alt="" className="w-16 h-16 rounded-lg object-cover flex-none bg-void" />}

@@ -128,7 +128,8 @@ const NEXT_DATA_RE = /<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/;
 
 export async function fetchWallapopItemPage(url) {
   const resp = await wallapopFetch(url);
-  if (resp.status === 404) return { notFound: true };
+  // Deleted or sold-and-removed listings answer 404 (sometimes 410)
+  if (resp.status === 404 || resp.status === 410) return { notFound: true };
   if (!resp.ok) return null;
   const html = await resp.text();
   const match = html.match(NEXT_DATA_RE);
@@ -152,6 +153,7 @@ export async function fetchWallapopItemPage(url) {
     likes: item.favorites || 0,
     isReserved: !!item.flags?.reserved,
     isSold: !!item.flags?.sold,
+    isExpired: !!item.flags?.expired,
     sellerName: seller?.microName || 'Unknown',
     sellerRating: seller?.stats?.ratingAverage || 0,
     sellerReviews: seller?.stats?.counters?.reviews || 0,
