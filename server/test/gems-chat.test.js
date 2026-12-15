@@ -9,7 +9,6 @@ import {
 import { classify } from '../compusam/listings.js';
 import { avoidHit, focused, inboxOrders } from '../compusam/orders.js';
 import { checkAction, inverse, applyOp, teamChat, undoOrder, dailyWrapUp } from '../compusam/chat.js';
-import { typoSearches, pickSearches } from '../compusam/agents/scout.js';
 import { config as wallapopConfig, _resetForTests as resetWallapop } from '../wallapop.js';
 
 // ─── Reading the ad ─────────────────────────────────────────
@@ -106,15 +105,6 @@ test('standing orders: avoid, focus and inbox notes', () => {
   assert.equal(focused(orders, 'ps5'), false);
   assert.match(inboxOrders(orders), /standing instructions[\s\S]*- Solo quedo los fines de semana/);
   assert.equal(inboxOrders({}), '');
-});
-
-test('scout: misspelling searches for the products you search, scanned less often', () => {
-  const searches = [{ id: 'a', keyword: 'iphone 14', kind: 'flip', active: true }, { id: 'b', keyword: 'airpods pro 2', kind: 'flip', active: true }, { id: 'c', keyword: 'ps5', kind: 'flip', active: false }];
-  const typos = typoSearches(searches).map(t => t.keyword);
-  assert.deepEqual(typos, ['ipone', 'iphon', 'aifon', 'airpod pro', 'air pods']);
-  const now = Date.now();
-  const all = [{ id: 'a', last_run_at: new Date(now - 120000).toISOString() }, { id: 'typo:ipone', last_run_at: new Date(now - 240000).toISOString() }];
-  assert.equal(pickSearches(all, new Map([['typo:ipone', 0.4]]), now, 1)[0].id, 'a', 'a typo search waiting twice as long still goes after yours');
 });
 
 // ─── Team chat: orders ──────────────────────────────────────
