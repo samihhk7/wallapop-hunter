@@ -446,7 +446,7 @@ test('team chat: skipping a card that is queued to send takes it off the queue f
 
 // ─── Auto-send: a covered send window ───────────────────────
 test('auto-send: a send window covered by other windows is retried every minute, without using up the normal retry', async () => {
-  const { reportSend } = await import('../compusam/actions.js');
+  const { reportSend, COVERED_RETRIES } = await import('../compusam/actions.js');
   let d = { id: 'd-1', kind: 'buy', title: 'MacBook Pro 14', send_status: 'queued', deal_id: null, payload: { listing: { url: 'u', title: 'MacBook Pro 14' } } };
   const queries = [], logs = [];
   const ctx = {
@@ -458,11 +458,11 @@ test('auto-send: a send window covered by other windows is retried every minute,
     log: async (_o, _a, m) => logs.push(m), updateDeal: async () => {},
   };
   const covered = { ok: false, hidden: true, error: 'chat box not found — the send window was covered by other windows' };
-  for (let i = 0; i < 10; i++) assert.equal((await reportSend(ctx, { owner_id: 'o1' }, 'd-1', covered)).retry, true);
-  assert.equal(d.payload.covered_tries, 10);
+  for (let i = 0; i < COVERED_RETRIES; i++) assert.equal((await reportSend(ctx, { owner_id: 'o1' }, 'd-1', covered)).retry, true);
+  assert.equal(d.payload.covered_tries, COVERED_RETRIES);
   assert.equal(d.payload.send_tries, undefined, 'the normal retry is still there');
   assert.equal(logs.length, 1, 'said once, not every minute');
-  assert.match(logs[0], /covered by other windows/);
+  assert.match(logs[0], /covered the extension's small window.*leave the computer/);
   const r = await reportSend(ctx, { owner_id: 'o1' }, 'd-1', covered);
   assert.equal(r.retry, true, 'then the normal retry');
   assert.equal(d.payload.send_tries, 1);
@@ -483,5 +483,5 @@ test('extension: an older version gets one note in the team chat asking for a re
   await extensionHello(ctx, { owner_id: 'o-ext' }, { mode: 'live', version: EXT_LATEST });
   assert.equal(posted.length, 1);
   assert.equal(posted[0].author, 'closer');
-  assert.match(posted[0].text, /version 1\.2\.2; 1\.3\.0 fixes .*chat box not found.*chrome:\/\/extensions.*↻/);
+  assert.match(posted[0].text, /version 1\.2\.2; 1\.3\.1 fixes .*chat box not found.*step away.*chrome:\/\/extensions.*↻/);
 });

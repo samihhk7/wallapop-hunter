@@ -13,7 +13,7 @@ const OPEN_DEALS = ['proposed', 'offered', 'negotiating'];
 // Send failures that happen before the message is sent, and usually pass
 const RETRYABLE = /frame with id|no tab with id|tab was closed|no answer from the page|chat box not found|send button stayed disabled|send button not found|never finished loading/i;
 const SEND_RETRIES = 1;
-const COVERED_RETRIES = 10;  // the send window was covered: says nothing about the listing, so keep trying a while
+export const COVERED_RETRIES = 60;  // the send window was covered: says nothing about the listing, so keep trying (it goes out once you step away)
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // The Chrome extension checked in recently and is sending for real (not dry run)
@@ -140,7 +140,7 @@ export async function reportSend(ctx, company, decisionId, result = {}) {
       must(await ctx.db.from('compusam_decisions').update({
         decided_at: new Date().toISOString(), send_error: String(result.error).slice(0, 300), payload: { ...(d.payload || {}), covered_tries: covered + 1 },
       }).eq('id', d.id).eq('send_status', 'queued'), 'retry covered send');
-      if (!covered) await ctx.log(owner, d.kind === 'chat' ? 'inbox' : 'closer', `Auto-send for “${name}”: the extension's small window was covered by other windows, so Wallapop didn't draw the chat. Trying again every minute.`, d.deal_id ? { deal_id: d.deal_id } : null);
+      if (!covered) await ctx.log(owner, d.kind === 'chat' ? 'inbox' : 'closer', `Auto-send for “${name}”: your other windows covered the extension's small window, so Wallapop didn't draw the chat. It goes out the next time you leave the computer for a minute.`, d.deal_id ? { deal_id: d.deal_id } : null);
       return { ok: true, retry: true };
     }
   }

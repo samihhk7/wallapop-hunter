@@ -17,6 +17,8 @@ const API = 'https://wallapop-hunter-api-production.up.railway.app';
 const INBOX_URL = 'https://api.wallapop.com/bff/messaging/inbox?page_size=30&max_messages=15';
 const CHAT_URL = 'https://es.wallapop.com/app/chat';
 const MIN_GAP_MS = 60_000;        // at least a minute between two messages
+const AWAY_SECONDS = 60;           // no keyboard or mouse for this long: you've stepped away
+const COVERED_PAUSE_MS = 10 * 60_000; // after a covered window, while you're at the computer: try again this often
 const PAGE_TIMEOUT_MS = 45_000;
 const SEND_TIMEOUT_MS = 75_000;   // one message, start to finish; after that its window is closed
 
@@ -203,18 +205,30 @@ async function tick(manual = false) {
     if (!manual && Date.now() - (s.lastSentAt || 0) < MIN_GAP_MS) return;
     // Locked screen: nothing is drawn, so Wallapop's chat box never appears. Keep
     // reading the inbox (the team still drafts replies) and send once you're back.
-    if (await chrome.idle.queryState(300).catch(() => 'active') === 'locked') {
+    const idle = await chrome.idle.queryState(AWAY_SECONDS).catch(() => 'active'); // active | idle | locked
+    if (idle === 'locked') {
       await chrome.storage.local.set({ lastStatus: 'Waiting: your screen is locked. Messages go out once it’s unlocked.' });
       return null;
     }
-    return await sendNext(s, manual);
+    // Wallapop only draws its chat in a window you can see, and while you work your
+    // own windows cover the little send window. So: when you've stepped away for a
+    // minute, the send window comes to the front (nobody is typing, nothing is in
+    // the way). While you're at the computer it opens in the background, and after
+    // one that got covered it waits 10 minutes, instead of popping up every minute.
+    const away = idle === 'idle';
+    const { coveredAt = 0 } = await chrome.storage.local.get('coveredAt');
+    if (!manual && !away && Date.now() - coveredAt < COVERED_PAUSE_MS) {
+      await chrome.storage.local.set({ lastStatus: 'Waiting: your other windows covered the send window. Messages go out when you leave the computer for a minute.' });
+      return null;
+    }
+    return await sendNext(s, manual, away || manual);
   } finally {
     await chrome.storage.local.set({ busy: false });
   }
 }
 
 // ─── 2. Send the next message ────────────────────────────────
-async function sendNext(s, manual) {
+async function sendNext(s, manual, inFront = false) {
   const dryRun = s.dryRun !== false;
   let queue;
   try { queue = await api('/api/compusam/ext/queue', s.key, { headers: { 'X-CompuSam-Mode': dryRun ? 'dry' : 'live' } }); }
@@ -236,7 +250,7 @@ async function sendNext(s, manual) {
   // Keeps Chrome from putting this worker to sleep mid-send (it did, and sends hung)
   const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 15_000);
   try {
-    win = await openSendWindow(url);
+    win = await openSendWindow(url, inFront);
     result = await withTimeout((async () => {
       await waitForLoad(win.tabId);
       const [{ result: r }] = await chrome.scripting.executeScript({ target: { tabId: win.tabId }, func: sendInPage, args: [job.message, dryRun] });
@@ -252,6 +266,8 @@ async function sendNext(s, manual) {
   catch (e) { await log(`Couldn't report back: ${e.message}`); }
 
   if (result.blocked) await chrome.storage.local.set({ enabled: false });
+  if (result.hidden) await chrome.storage.local.set({ coveredAt: Date.now() });
+  else if (result.ok) await chrome.storage.local.set({ coveredAt: 0 });
   if (result.ok && !dryRun) await chrome.storage.local.set({ lastSentAt: Date.now() });
   const what = job.kind === 'chat' ? 'reply' : 'offer';
   await log(result.ok
@@ -272,13 +288,13 @@ async function sendNext(s, manual) {
 // tabs, so sending from a hidden tab never found the box (and could hang). Each
 // message opens in a small window of its own, in the corner of your Chrome, that
 // stays visible without taking your keyboard, and closes again when it's done.
-async function openSendWindow(url) {
+async function openSendWindow(url, inFront = false) {
   let pos = {};
   try {
     const w = await chrome.windows.getLastFocused();
     if (w?.width) pos = { left: Math.max(0, w.left + w.width - 500), top: Math.max(0, w.top + w.height - 760) };
   } catch { /* default position */ }
-  const win = await chrome.windows.create({ url, type: 'popup', focused: false, width: 480, height: 740, ...pos });
+  const win = await chrome.windows.create({ url, type: 'popup', focused: inFront, width: 480, height: 740, ...pos });
   const tabId = win.tabs?.[0]?.id ?? (await chrome.tabs.query({ windowId: win.id }))[0]?.id;
   await chrome.storage.local.set({ sendWindowId: win.id });
   return { windowId: win.id, tabId };

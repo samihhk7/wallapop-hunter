@@ -186,7 +186,7 @@ export async function ingestInbox(ctx, company, payload) {
 const EXT_ERROR_GRACE_MS = 5 * 60000;
 const extState = new Map(); // owner → { err, since, announced }
 // The newest extension in the repo; an older one gets one note in the team chat
-export const EXT_LATEST = '1.3.0';
+export const EXT_LATEST = '1.3.1';
 export const olderVersion = (v, than) => {
   const a = String(v || '0').split('.').map(Number), b = String(than).split('.').map(Number);
   for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
@@ -198,7 +198,7 @@ async function tellToUpdate(ctx, owner, version) {
   toldAbout.set(owner, version);
   const already = await ctx.count('compusam_chat', q => q.eq('owner_id', owner).eq('author', 'closer').ilike('text', `%version ${version}%${EXT_LATEST}%`)).catch(() => 0);
   if (already) return;
-  const text = `Your Chrome extension is version ${version}; ${EXT_LATEST} fixes offers and replies that failed with “chat box not found” or “send button stayed disabled” when its small window was covered by other windows. To update: open chrome://extensions in Chrome and press ↻ (reload) on CompuSam Auto-send.`;
+  const text = `Your Chrome extension is version ${version}; ${EXT_LATEST} fixes offers and replies that failed with “chat box not found” or “send button stayed disabled” because your other windows covered its small window: it now sends when you step away from the computer for a minute. To update: open chrome://extensions in Chrome and press ↻ (reload) on CompuSam Auto-send.`;
   await ctx.log(owner, 'closer', text);
   await teamPost(ctx, owner, 'closer', text).catch(e => console.error('[compusam] update note failed:', e.message));
 }
