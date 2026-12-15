@@ -14,7 +14,8 @@ import { brainReady, AI_BUDGET_USD, askTeam } from './brain.js';
 import { must } from './context.js';
 import { gemsOf } from './valuation.js';
 import { fold, focused, chatSearch } from './orders.js';
-import { queueWait } from './actions.js';
+import { queueWait, answerDecision } from './actions.js';
+import { offerOnListing, offerOnCard, withdrawOffer, offerLabel } from './offers.js';
 
 export const TEAM = ['scout', 'appraiser', 'fixer', 'closer', 'inbox', 'dispatch', 'lister', 'ledger'];
 const NAME = { scout: 'Scout', appraiser: 'Appraiser', fixer: 'Fixer', closer: 'Closer', inbox: 'Inbox', dispatch: 'Dispatch', lister: 'Lister', ledger: 'Ledger' };
@@ -45,11 +46,12 @@ const show = (key, v) => {
 };
 const capFirst = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export const ACTIONS = ['add_search', 'pause_search', 'resume_search', 'set_setting', 'pause_agent', 'resume_agent',
+export const ACTIONS = ['make_offer', 'send_card', 'skip_card', 'add_search', 'pause_search', 'resume_search', 'set_setting', 'pause_agent', 'resume_agent',
   'avoid', 'unavoid', 'inbox_note', 'remove_inbox_note', 'focus', 'unfocus'];
 
 export const ChatSchema = z.object({
-  replies: z.array(z.object({ agent: z.enum(TEAM), text: z.string() })),
+  replies: z.array(z.object({ agent: z.enum(TEAM), text: z.string(), show: z.array(z.string()) })),
+  choices: z.array(z.string()),          // tap-to-answer options when the team asks a question
   actions: z.array(z.object({
     type: z.enum(ACTIONS),
     keyword: z.string().nullable(),
@@ -59,6 +61,8 @@ export const ChatSchema = z.object({
     agent: z.enum(TEAM).nullable(),
     max_price: z.number().nullable(),
     kind: z.enum(['flip', 'repair']).nullable(),
+    ref: z.string().nullable(),           // a listing or card from the snapshot: D1, L2…
+    send: z.boolean().nullable(),
   })),
 });
 
@@ -86,9 +90,23 @@ function findSearch(searches, keyword) {
 }
 
 // Is this order something the code can do, within its limits? → yes(...) | no(...)
-export function checkAction(company, searches, a) {
+export function checkAction(company, searches, a, refs = {}) {
   const orders = company.orders || {};
   switch (a.type) {
+    case 'make_offer':
+    case 'send_card':
+    case 'skip_card': {
+      const r = refs[String(a.ref || '').trim().toUpperCase()];
+      if (!r) return no('closer', a.ref ? `I can’t find ${a.ref} any more` : 'which listing?');
+      if (a.type !== 'make_offer' && !r.decisionId) return no('closer', `“${r.title}” has no card yet: ask me to make an offer on it`);
+      if (a.type === 'skip_card') return yes('closer', `Skipped “${r.title}”`, { kind: 'skip', decisionId: r.decisionId, title: r.title });
+      const price = a.type === 'send_card' || a.value == null ? null : Math.round(Number(a.value));
+      if (price != null && !(price >= 5 && price <= 20000)) return no('closer', `€${a.value} doesn’t look like a price`);
+      return yes('closer', `Offer on “${r.title}”`, {
+        kind: 'offer', listingId: r.listingId ?? null, decisionId: r.decisionId ?? null, price,
+        send: a.type === 'send_card' ? true : a.send !== false, title: r.title,
+      });
+    }
     case 'add_search': {
       const keyword = norm(a.keyword).toLowerCase();
       if (keyword.length < 2 || keyword.length > 60) return no('scout', 'a search needs a keyword (2 to 60 characters)');
@@ -170,6 +188,7 @@ export function inverse(op) {
     case 'agent': return { ...op, paused: !op.paused };
     case 'order_add': return { kind: 'order_remove', list: op.list, item: op.item };
     case 'order_remove': return { kind: 'order_add', list: op.list, item: op.item };
+    case 'offer': return op.decisionId ? { kind: 'withdraw', decisionId: op.decisionId, listingId: op.listingId, created: !!op.created, prevOffer: op.prevOffer ?? null, prevQueued: !!op.prevQueued, price: op.price, title: op.title } : null;
     default: return null;
   }
 }
@@ -213,6 +232,18 @@ export async function applyOp(ctx, company, op) {
     case 'order_remove':
       await setOrders(ctx, company, o => ({ ...o, [op.list]: (o[op.list] || []).filter(i => fold(i.text) !== fold(op.item.text)) }));
       return op;
+    case 'offer': {
+      const r = op.decisionId ? await offerOnCard(ctx, company, op.decisionId, op) : await offerOnListing(ctx, company, op.listingId, op);
+      return { ...op, ...r, label: offerLabel(r) };
+    }
+    case 'withdraw':
+      await withdrawOffer(ctx, company, op);
+      return op;
+    case 'skip': {
+      const r = await answerDecision(ctx, company.owner_id, op.decisionId, 'skip');
+      if (!r.ok) throw new Error(r.error);
+      return op;
+    }
     default:
       throw new Error(`unknown order ${op.kind}`);
   }
@@ -257,23 +288,31 @@ async function listingsNamed(ctx, owner, text) {
   const phrase = [];
   for (const w of words.slice(start)) { if (!PRODUCT_WORDS.test(w) || phrase.length >= 4) break; phrase.push(w); }
   return must(await ctx.db.from('compusam_listings')
-    .select('title, price, status, reject_reason, city, first_seen_at')
+    .select('id, title, price, status, reject_reason, city, first_seen_at, url, image')
     .eq('owner_id', owner).neq('kind', 'comp').ilike('title', `%${phrase.join('%')}%`)
     .gte('first_seen_at', new Date(Date.now() - 3 * 86400000).toISOString())
     .order('first_seen_at', { ascending: false }).limit(12), 'look up listings') || [];
 }
 
-export async function teamSnapshot(ctx, company, searches, text) {
+export async function teamSnapshot(ctx, company, searches, text, shownIds = []) {
   const owner = company.owner_id;
-  const [agents, events, desk, deals, named, spend] = await Promise.all([
+  const [agents, events, desk, waiting, otherCards, deals, named, spend, shown] = await Promise.all([
     ctx.db.from('compusam_agent_status').select('agent, status_line, stats, last_ok_at, last_error').eq('owner_id', owner),
     ctx.db.from('compusam_events').select('agent, message, created_at').eq('owner_id', owner).order('created_at', { ascending: false }).limit(30),
-    ctx.db.from('compusam_decisions').select('kind, title, expected_net, created_at, warnings:payload->warnings, gems:payload->gems, offer:payload->numbers->offer')
-      .eq('owner_id', owner).eq('status', 'pending').order('expected_net', { ascending: false, nullsFirst: false }).limit(10),
+    ctx.db.from('compusam_decisions').select('id, kind, title, status, send_status, expected_net, created_at, payload, deal:compusam_deals(listing_id)')
+      .eq('owner_id', owner).in('kind', ['buy', 'repair']).or('status.eq.pending,and(status.eq.approved,send_status.eq.queued)')
+      .order('expected_net', { ascending: false, nullsFirst: false }).limit(12),
+    ctx.db.from('compusam_appraisals').select('score, offer_price, walk_away_price, expected_net, listing:compusam_listings!inner(id, title, price, city, url, image, listed_at, status)')
+      .eq('owner_id', owner).eq('listing.status', 'shortlisted').order('score', { ascending: false, nullsFirst: false }).limit(12),
+    ctx.count('compusam_decisions', q => q.eq('owner_id', owner).eq('status', 'pending').not('kind', 'in', '(buy,repair)')).catch(() => 0),
     ctx.db.from('compusam_deals').select('status, offer_price, agreed_price, expected_net, updated_at, listing:compusam_listings(title)')
       .eq('owner_id', owner).in('status', ['offered', 'negotiating', 'accepted', 'ready', 'repairing', 'listed']).order('updated_at', { ascending: false }).limit(12),
     listingsNamed(ctx, owner, text).catch(() => []),
     aiSpend(ctx, owner),
+    shownIds.length
+      ? ctx.db.from('compusam_appraisals').select('offer_price, walk_away_price, expected_net, listing:compusam_listings!inner(id, title, price, city, url, image, listed_at, status, reject_reason)')
+        .eq('owner_id', owner).in('listing_id', shownIds.slice(0, 12))
+      : { data: [] },
   ]);
   const c = company;
   const o = c.orders || {};
@@ -297,21 +336,63 @@ export async function teamSnapshot(ctx, company, searches, text) {
   const ledger = statusOf.ledger?.stats || {};
   if (ledger.profit != null) lines.push(`MONEY THIS MONTH: €${ledger.profit} profit of €${ledger.goal} goal, pace €${ledger.pace}; stock €${ledger.stock_value} in ${ledger.stock_count} items; pipeline +€${ledger.pipeline} in ${ledger.pipeline_deals} deals.`);
   lines.push(`AI CREDIT: $${spend.total.toFixed(2)} of $${spend.budget} used this month (inbox replies $${spend.inbox.toFixed(2)}, team chat $${spend.chat.toFixed(2)}).`);
-  lines.push(`ON THE OWNER'S DESK (${(desk.data || []).length} shown, best first):`);
+  // Listings and offer cards get short refs (D1 = a card, L1 = a valued listing with
+  // no card yet), so the team can act on "that one" and show it in the chat
+  const refs = {};
+  const byListing = new Map();
+  let nd = 0, nl = 0;
+  const euroOf = (n) => (n == null ? '?' : `€${Math.round(Number(n))}`);
+  lines.push(`OFFER CARDS ON THE OWNER'S DESK OR IN THE SEND QUEUE (${(desk.data || []).length}, best first):`);
   for (const d of desk.data || []) {
-    const flags = [...(d.gems || []), ...((d.warnings || []).length ? ['risk-flagged'] : [])];
-    lines.push(`- [${d.kind}] “${d.title}”${d.expected_net != null ? ` +€${Math.round(d.expected_net)}` : ''}${d.offer ? ` (offer €${d.offer})` : ''}${flags.length ? ` [${flags.join(', ')}]` : ''} · since ${hm(d.created_at)}`);
+    const p = d.payload || {};
+    const r = {
+      ref: `D${++nd}`, decisionId: d.id, listingId: d.deal?.listing_id ?? null, title: p.listing?.title || d.title, price: p.listing?.price ?? p.numbers?.asking ?? null,
+      image: p.listing?.image ?? null, url: p.listing?.url ?? null, city: p.listing?.city ?? null, offer: p.numbers?.offer ?? null, net: d.expected_net,
+      state: d.status === 'pending' ? 'on your desk' : 'queued to send',
+    };
+    refs[r.ref] = r;
+    if (r.listingId) byListing.set(r.listingId, r);
+    const flags = [...(p.gems || []), ...((p.warnings || []).length ? ['risk-flagged'] : []), ...(p.typo ? ['price typo?'] : [])];
+    lines.push(`- [${r.ref}] “${r.title}” · asking ${euroOf(r.price)} · offer ${euroOf(r.offer)} · ${r.net != null ? `+€${Math.round(r.net)}` : ''} · ${r.state} since ${hm(d.created_at)}${flags.length ? ` [${flags.join(', ')}]` : ''}`);
+  }
+  if (!(desk.data || []).length) lines.push('- none');
+  lines.push(`OTHER CARDS WAITING FOR THE OWNER (chats, pickups, listings): ${otherCards}`);
+  const listingRef = (l, extra) => {
+    if (byListing.has(l.id)) return byListing.get(l.id);
+    const r = { ref: `L${++nl}`, listingId: l.id, title: l.title, price: l.price, image: l.image ?? null, url: l.url ?? null, city: l.city ?? null, ...extra };
+    refs[r.ref] = r;
+    byListing.set(l.id, r);
+    return r;
+  };
+  lines.push('WAITING FOR A SPOT (valued and worth it, but not offered yet: the desk or the daily limit is full):');
+  for (const a of waiting.data || []) {
+    const r = listingRef(a.listing, { offer: a.offer_price, net: a.expected_net, state: 'waiting for a spot' });
+    lines.push(`- [${r.ref}] “${r.title}” · asking ${euroOf(r.price)} · suggested offer ${euroOf(a.offer_price)} (most the team would pay ${euroOf(a.walk_away_price)}) · +€${Math.round(Number(a.expected_net) || 0)}${r.city ? ` · ${r.city}` : ''}${a.listing.listed_at ? ` · posted ${dayHm(a.listing.listed_at)}` : ''}`);
+  }
+  if (!(waiting.data || []).length) lines.push('- none');
+  // Listings shown in the chat lately, so "the 14-inch one" still points somewhere
+  if ((shown.data || []).length) {
+    lines.push('LISTINGS SHOWN IN THE CHAT RECENTLY:');
+    for (const a of shown.data) {
+      const l = a.listing;
+      const open = ['shortlisted', 'proposed'].includes(l.status);
+      const r = open ? listingRef(l, { offer: a.offer_price, net: a.expected_net, state: l.status === 'proposed' ? 'has an offer' : 'waiting for a spot' }) : null;
+      lines.push(`- ${r ? `[${r.ref}] ` : ''}“${l.title}” · asking ${euroOf(l.price)} · ${open ? `suggested offer ${euroOf(a.offer_price)} · +€${Math.round(Number(a.expected_net) || 0)}` : `${l.status}${l.reject_reason ? ` (${l.reject_reason})` : ''}`}`);
+    }
   }
   lines.push('DEALS IN PROGRESS:');
   for (const d of deals.data || []) lines.push(`- “${d.listing?.title || '?'}” · ${d.status}${d.agreed_price ? ` · agreed €${d.agreed_price}` : d.offer_price ? ` · offered €${d.offer_price}` : ''}${d.expected_net ? ` · +€${Math.round(d.expected_net)}` : ''} · ${hm(d.updated_at)}`);
   if (!(deals.data || []).length) lines.push('- none');
   if (named.length) {
     lines.push('LISTINGS MATCHING THE PRODUCT IN THE MESSAGE (last 3 days):');
-    for (const l of named) lines.push(`- “${l.title}” €${l.price}${l.city ? `, ${l.city}` : ''} · ${l.status}${l.reject_reason ? ` (${l.reject_reason})` : ''} · seen ${dayHm(l.first_seen_at)}`);
+    for (const l of named) {
+      const r = ['shortlisted', 'proposed'].includes(l.status) ? listingRef(l, { state: l.status === 'proposed' ? 'has an offer' : 'waiting for a spot' }) : null;
+      lines.push(`- ${r ? `[${r.ref}] ` : ''}“${l.title}” €${l.price}${l.city ? `, ${l.city}` : ''} · ${l.status}${l.reject_reason ? ` (${l.reject_reason})` : ''} · seen ${dayHm(l.first_seen_at)}`);
+    }
   }
   lines.push('RECENT LOG (newest first):');
   for (const e of events.data || []) lines.push(`[${hm(e.created_at)}] ${e.agent}: ${String(e.message).slice(0, 220)}`);
-  return { text: lines.join('\n'), spend };
+  return { text: lines.join('\n'), spend, refs };
 }
 
 const SYSTEM = `You are the team of CompuSam, a small business in Madrid that flips second-hand electronics (iPhones, MacBooks, iPads, AirPods, consoles) bought on Wallapop, Spain's second-hand marketplace. You talk with the owner in the team's group chat. The team is eight AI employees, each with one job:
@@ -329,10 +410,14 @@ How to answer
 - Use only the facts in the TEAM SNAPSHOT. Never invent numbers, listings, sellers or events. If the snapshot doesn't show something, say so and say what you'd look at.
 - When asked why something happened (no offers, a listing skipped), explain it from the log, the house rules and the listing matches.
 - Times are Madrid time. Don't bring up taxes.
+- Listings and offer cards in the snapshot have short refs: [D1] is an offer card on the owner's desk or in the send queue, [L1] is a listing the team valued that has no card yet. To show the owner listings, put their refs in that reply's "show" list: each appears under your message as a card with its photo, price and buttons. Never write refs in your text; name listings by title and price.
+- When you ask the owner something with a few clear answers (which listing? which amount?), put 2 to 4 short answers in "choices", written as the owner's reply (e.g. "The 14-inch at €1,899"); the owner taps one. Otherwise leave "choices" empty. If the owner's words match more than one listing, show them and ask which with choices.
 
 Orders
 - When the owner asks for a change the team can make, put it in "actions". The code checks and applies each one after your reply and shows a ✅ line with an Undo button under it, or explains why it couldn't. So in your words just acknowledge the order briefly; don't repeat the details.
 - Supported actions (leave the fields an action doesn't use as null):
+  - make_offer: ref (a D or L ref) + value (the offer in €; null = the suggested offer) + send (true = queue it now for the Chrome extension to send, which is what "offer him X" means; false = put it on the owner's desk to approve). On a D card it changes that card's offer.
+  - send_card: ref of a D card, sent with its current offer. skip_card: ref of a D card, dropped.
   - add_search: keyword (what to search on Wallapop, e.g. "nintendo switch oled"), optional max_price (€), kind "flip" (default) or "repair".
   - pause_search / resume_search: keyword of an existing search.
   - set_setting: setting + value. Settings: min_net_flip, min_net_repair, max_buy_price, max_stock_value, messages_per_day, max_pickup_km, monthly_goal, quiet_start_hour, quiet_end_hour (0-23), sell_floor_pct (percent, e.g. 85), autopilot_offers / inbox_autopilot (1 = on, 0 = off).
@@ -340,10 +425,14 @@ Orders
   - avoid: text = a word or phrase; listings that mention it are skipped (e.g. "iphone 11", "reacondicionado"). unavoid removes one.
   - inbox_note: text = an instruction for how the inbox talks to buyers and sellers (e.g. "I can only meet on weekends"). remove_inbox_note removes one.
   - focus: keyword; searches that match it are scanned twice as often. unfocus removes one.
-- Anything else (buying a specific listing, messaging a specific seller, paying, changing the Chrome extension, new kinds of rules) can't be done from the chat: say so plainly and suggest the closest supported action or where in HQ to do it. Never pretend something was done.
+- Anything else (paying, writing a custom message to a seller, offers on listings with no ref, changing the Chrome extension, new kinds of rules) can't be done from the chat: say so plainly and suggest the closest supported action or where in HQ to do it. Never pretend something was done.
 - Only take actions the owner asked for. If an order is unclear (which search? what amount?), ask a short question and take no action. Only change a money limit when the owner gives the number.`;
 
-const transcriptOf = (msgs) => msgs.map(m => `[${hm(m.created_at)}] ${m.author === 'you' ? 'OWNER' : m.author}: ${m.text}`).join('\n');
+const transcriptOf = (msgs) => msgs.map(m => {
+  const shown = (m.data?.listings || []).map(l => `“${l.title}” €${l.price}`).join('; ');
+  const done = (m.data?.applied || []).map(a => `${a.ok ? '✅' : '⚠'} ${a.label}${a.undone ? ' (undone)' : ''}`).join('; ');
+  return `[${hm(m.created_at)}] ${m.author === 'you' ? 'OWNER' : m.author}: ${m.text}${shown ? ` (showed: ${shown})` : ''}${done ? ` (${done})` : ''}`;
+}).join('\n');
 
 // You wrote in the team chat. → { ok, messages: [your message, the replies…], spend }
 export async function teamChat(ctx, ownerId, raw, { ask = askTeam, ready = brainReady } = {}) {
@@ -351,7 +440,7 @@ export async function teamChat(ctx, ownerId, raw, { ask = askTeam, ready = brain
   if (!text) return { ok: false, error: 'empty message' };
   const company = await ctx.company(ownerId);
   if (!company) return { ok: false, error: 'no company' };
-  const before = must(await ctx.db.from('compusam_chat').select('author, text, created_at').eq('owner_id', ownerId)
+  const before = must(await ctx.db.from('compusam_chat').select('author, text, data, created_at').eq('owner_id', ownerId)
     .order('created_at', { ascending: false }).limit(12), 'load team chat') || [];
   const out = [await teamPost(ctx, ownerId, 'you', text)];
   const say = async (agent, t, data = null, cost = 0) => out.push(await teamPost(ctx, ownerId, agent, t, data, cost));
@@ -367,7 +456,8 @@ export async function teamChat(ctx, ownerId, raw, { ask = askTeam, ready = brain
   }
 
   const searches = must(await ctx.db.from('compusam_searches').select('id, keyword, kind, max_price, active').eq('owner_id', ownerId), 'load searches') || [];
-  const snap = await teamSnapshot(ctx, company, searches, text);
+  const shownIds = [...new Set(before.flatMap(m => (m.data?.listings || []).map(l => l.listing_id)).filter(Boolean))];
+  const snap = await teamSnapshot(ctx, company, searches, text, shownIds);
   const userText = `TEAM SNAPSHOT\n${snap.text}\n\nRECENT CHAT (oldest first)\n${transcriptOf([...before].reverse()) || '(none)'}\n\nTHE OWNER'S NEW MESSAGE\n${text}`;
   let res;
   try {
@@ -385,25 +475,63 @@ export async function teamChat(ctx, ownerId, raw, { ask = askTeam, ready = brain
   // Carry out the orders, each checked against what the code allows
   const applied = [];
   for (const a of (res.out.actions || []).slice(0, 6)) {
-    const c = checkAction(company, searches, a);
+    const c = checkAction(company, searches, a, snap.refs);
     if (!c.ok) { applied.push({ ok: false, agent: c.agent, label: `Couldn’t do that: ${c.why}` }); continue; }
     try {
       const op = await applyOp(ctx, company, c.op);
       if (op.kind === 'insert_search') searches.push({ id: op.id, ...op.row });
       if (op.kind === 'search_active') { const s = searches.find(x => x.id === op.id); if (s) s.active = op.active; }
-      applied.push({ ok: true, agent: c.agent, label: c.label, op });
-      await ctx.log(ownerId, c.agent, `From the team chat: ${c.label}.`);
+      const label = op.label || c.label;
+      applied.push({ ok: true, agent: c.agent, label, op, undo: !!inverse(op) });
+      if (op.kind !== 'offer') await ctx.log(ownerId, c.agent, `From the team chat: ${label}.`);
     } catch (e) {
       applied.push({ ok: false, agent: c.agent, label: `Couldn’t do that: ${String(e.message).slice(0, 120)}` });
     }
   }
   const replies = (res.out.replies || []).filter(r => TEAM.includes(r.agent) && norm(r.text)).slice(0, 3);
   if (!replies.length) replies.push({ agent: applied[0]?.agent || 'ledger', text: applied.some(x => x.ok) ? 'On it.' : 'OK.' });
+  const choices = (res.out.choices || []).map(norm).filter(Boolean).slice(0, 4).map(x => x.slice(0, 80));
   for (let i = 0; i < replies.length; i++) {
     const last = i === replies.length - 1;
-    await say(replies[i].agent, String(replies[i].text).trim().slice(0, 1200), last && applied.length ? { applied } : null, i === 0 ? res.cost : 0);
+    const data = {};
+    const listings = listingCards(snap.refs, replies[i].show);
+    if (listings.length) data.listings = listings;
+    if (last && applied.length) data.applied = applied;
+    if (last && choices.length) data.choices = choices;
+    const text = String(replies[i].text).replace(/\s*\[(?:D|L)\d+\]/g, '').trim().slice(0, 1200);
+    await say(replies[i].agent, text, Object.keys(data).length ? data : null, i === 0 ? res.cost : 0);
   }
   return { ok: true, messages: out, spend: spent.total + res.cost };
+}
+
+// The listing cards shown under a reply (refs from the snapshot → what the chat draws)
+function listingCards(refs, show) {
+  const keys = [...new Set((show || []).map(s => String(s).trim().toUpperCase()))];
+  return keys.map(k => refs[k]).filter(Boolean).slice(0, 4).map(r => ({
+    listing_id: r.listingId ?? null, decision_id: r.decisionId ?? null, title: r.title, price: r.price == null ? null : Number(r.price),
+    image: r.image ?? null, url: r.url ?? null, city: r.city ?? null, offer: r.offer == null ? null : Number(r.offer),
+    net: r.net == null ? null : Math.round(Number(r.net)), state: r.state ?? null,
+  }));
+}
+
+// The Offer buttons on a listing card in the chat: no AI involved, free.
+// → { ok, messages: [your line, the Closer's line with Undo] }
+export async function chatOffer(ctx, ownerId, { listingId = null, decisionId = null, price = null, send = true, title = '' } = {}) {
+  const company = await ctx.company(ownerId);
+  if (!company) return { ok: false, error: 'no company' };
+  if (!listingId && !decisionId) return { ok: false, error: 'which listing?' };
+  const p = price == null || price === '' ? null : Math.round(Number(price));
+  if (p != null && !(p >= 5 && p <= 20000)) return { ok: false, error: 'that doesn’t look like a price' };
+  const name = norm(title).slice(0, 120) || 'this one';
+  const out = [await teamPost(ctx, ownerId, 'you', `${send ? 'Offer' : 'Put on my desk:'} ${p != null ? `€${p.toLocaleString('en-GB')}` : 'the suggested price'} for “${name}”`)];
+  try {
+    const op = await applyOp(ctx, company, { kind: 'offer', listingId, decisionId, price: p, send: send !== false, title: name });
+    const applied = [{ ok: true, agent: 'closer', label: op.label, op, undo: !!inverse(op) }];
+    out.push(await teamPost(ctx, ownerId, 'closer', op.queued ? 'Sending it.' : 'It’s on your desk.', { applied }));
+  } catch (e) {
+    out.push(await teamPost(ctx, ownerId, 'closer', `Couldn’t do that: ${String(e.message).slice(0, 200)}`));
+  }
+  return { ok: true, messages: out };
 }
 
 // "Undo" under an applied order. → { ok, messages: [the team's note] }
@@ -434,7 +562,8 @@ export async function reportSearchResult(ctx, company, listing, deal) {
   if (n >= 5) return;
   reported.set(key, n + 1);
   await teamPost(ctx, company.owner_id, 'scout',
-    `The “${s.keyword}” search you asked for found one: “${listing.title}”, asking €${Math.round(Number(listing.price))}, about +€${deal.expectedNet} if we buy at €${deal.offer}. It’s with the Closer now.`)
+    `The “${s.keyword}” search you asked for found one: “${listing.title}”, asking €${Math.round(Number(listing.price))}, about +€${deal.expectedNet} if we buy at €${deal.offer}. Tap Offer to send it now; otherwise the Closer offers it when your desk has room.`,
+    { listings: [{ listing_id: listing.id, decision_id: null, title: listing.title, price: Number(listing.price), image: listing.image ?? null, url: listing.url ?? null, city: listing.city ?? null, offer: deal.offer, net: deal.expectedNet, state: 'waiting for a spot' }] })
     .catch(e => console.error('[compusam] chat report failed:', e.message));
 }
 

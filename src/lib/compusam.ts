@@ -49,12 +49,17 @@ export interface Orders {
 }
 
 // The team chat: you and the employees
-export interface AppliedOrder { ok: boolean; agent: string; label: string; undone?: boolean }
+export interface AppliedOrder { ok: boolean; agent: string; label: string; undone?: boolean; undo?: boolean }
+// A listing shown in the team chat, with Offer buttons
+export interface ChatListing {
+  listing_id: string | null; decision_id: string | null; title: string; price: number | null; image: string | null; url: string | null;
+  city: string | null; offer: number | null; net: number | null; state: string | null;
+}
 export interface ChatMessage {
   id: number;
   author: string;                 // 'you' or an employee
   text: string;
-  data: { applied?: AppliedOrder[]; kind?: string } | null;
+  data: { applied?: AppliedOrder[]; kind?: string; listings?: ChatListing[]; choices?: string[] } | null;
   cost_usd: number;
   created_at: string;
 }
@@ -256,6 +261,9 @@ export const changeOffer = (id: string, price: number) =>
 // orders); undo an order it carried out
 export const sendTeamChat = (text: string) =>
   callApi('/api/compusam/chat', { text }) as Promise<{ ok: boolean; error?: string; messages?: ChatMessage[]; spend?: number }>;
+// The Offer buttons on a listing card in the chat (no AI): send = queue it for your Chrome now
+export const offerFromChat = (body: { listing_id: string | null; decision_id: string | null; price: number | null; send: boolean; title: string }) =>
+  callApi('/api/compusam/chat/offer', body) as Promise<{ ok: boolean; error?: string; messages?: ChatMessage[] }>;
 export const undoTeamOrder = (id: number, index: number) =>
   callApi('/api/compusam/chat/undo', { id, index }) as Promise<{ ok: boolean; error?: string; messages?: ChatMessage[] }>;
 

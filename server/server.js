@@ -7,7 +7,7 @@ import { scrapeWallapop, fetchWallapopItemPage, isWallapopItemUrl } from './wall
 import { createCompusam, startCompusam } from './compusam/index.js';
 import { answerDecision, dealAction, changeOffer, companyBySendKey, sendQueue, reportSend, unqueueDecision } from './compusam/actions.js';
 import { ingestInbox, takeOverChat, setOwnReply, extensionHello } from './compusam/inbox.js';
-import { teamChat, undoOrder } from './compusam/chat.js';
+import { teamChat, undoOrder, chatOffer } from './compusam/chat.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -300,6 +300,19 @@ app.post('/api/compusam/chat', auth, async (req, res) => {
     res.status(r.ok ? 200 : 400).json(r);
   } catch (e) {
     console.error('team chat failed:', e.message);
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+// The Offer buttons on listing cards in the team chat (no AI)
+app.post('/api/compusam/chat/offer', auth, async (req, res) => {
+  const b = req.body || {};
+  if ((b.listing_id && !UUID_RE.test(b.listing_id)) || (b.decision_id && !UUID_RE.test(b.decision_id))) return res.status(400).json({ ok: false, error: 'bad id' });
+  try {
+    const r = await chatOffer(compusam, req.userId, { listingId: b.listing_id || null, decisionId: b.decision_id || null, price: b.price ?? null, send: b.send !== false, title: b.title });
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) {
+    console.error('chat offer failed:', e.message);
     res.status(500).json({ ok: false, error: e.message });
   }
 });

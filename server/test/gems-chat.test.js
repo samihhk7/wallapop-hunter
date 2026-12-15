@@ -141,6 +141,7 @@ test('team chat: orders are checked against what the code allows', () => {
 // A stand-in for Supabase: records every query, answers from `answer(query)`.
 function fakeDb(answer, queries) {
   return {
+    _answer: answer,
     from(table) {
       const q = { table, op: 'select', sel: null, body: null, filters: [], single: false };
       queries.push(q);
@@ -328,4 +329,97 @@ test('appraiser: a misspelled ad from a seller who inherited it, seen by few, sh
   assert.match(notes.find(n => n.startsWith('💎')), /era de mi padre/);
   assert.match(notes.find(n => n.startsWith('👀')), /Only 9 views in 5 h/);
   assert.equal(deal.offer, 220, 'a price cut of 10%+ opens 15% under asking');
+});
+
+// ─── Team chat: offers on specific listings ─────────────────
+test('team chat: offers on a listing or a card are checked against the refs the team was shown', () => {
+  const refs = { L1: { ref: 'L1', listingId: 'l-1', title: 'MacBook Pro 14 M2 Max', offer: 1710 }, D1: { ref: 'D1', decisionId: 'd-1', listingId: 'l-2', title: 'iPhone 16', offer: 270 } };
+  const offer = checkAction(company(), [], act({ type: 'make_offer', ref: 'l1', value: 1500, send: true }), refs);
+  assert.deepEqual(offer.op, { kind: 'offer', listingId: 'l-1', decisionId: null, price: 1500, send: true, title: 'MacBook Pro 14 M2 Max' });
+  assert.equal(checkAction(company(), [], act({ type: 'make_offer', ref: 'L9', value: 1500 }), refs).ok, false, 'unknown ref');
+  assert.equal(checkAction(company(), [], act({ type: 'send_card', ref: 'L1' }), refs).ok, false, 'no card yet to send');
+  assert.deepEqual(checkAction(company(), [], act({ type: 'send_card', ref: 'D1' }), refs).op.price, null, 'sent at its current offer');
+  assert.equal(checkAction(company(), [], act({ type: 'skip_card', ref: 'D1' }), refs).op.kind, 'skip');
+  assert.equal(inverse({ kind: 'skip', decisionId: 'd-1' }), null, 'a skip can’t be undone');
+  assert.equal(inverse({ kind: 'offer', decisionId: 'd-9', created: true, price: 1500 }).kind, 'withdraw');
+});
+
+test('offers from the chat: a card for a listing waiting for a spot, queued to send, and withdrawn on Undo', async () => {
+  const { offerOnListing, withdrawOffer, offerLabel } = await import('../compusam/offers.js');
+  const l = { id: 'l-1', url: 'https://es.wallapop.com/item/l-1', title: 'MacBook Pro 14" M2 Max 32GB 1TB', price: 1899, city: 'Madrid', lat: 40.42, lng: -3.7, shippable: true, allows_shipping: true, status: 'shortlisted', listed_at: new Date().toISOString() };
+  const a = { listing_id: 'l-1', agent: 'appraiser', offer_price: 1710, walk_away_price: 1710, resale_price: 2150, costs: 25, expected_net: 415, comparables: 30, market_price: 2200, confidence: 'high', notes: ['💎 The seller may not know…'], listing: l };
+  const queries = [], decided = [];
+  let card = null;
+  const answer = (q) => {
+    if (q.table === 'compusam_appraisals' && q.single) return a;
+    if (q.table === 'compusam_deals' && q.op === 'insert') return { id: 'deal-1' };
+    if (q.table === 'compusam_decisions' && q.op === 'select' && q.single) return card;
+    if (q.table === 'compusam_decisions' && q.op === 'update' && q.body.send_status === 'queued') { card = { ...card, ...q.body }; return card; }
+    return [];
+  };
+  const c = { ...company(), ext_seen_at: null };
+  const ctx = {
+    db: fakeDb(answer, queries), log: async () => {}, rejectListing: async () => {}, updateDeal: async (_o, id, patch) => queries.push({ table: 'deal-update', id, patch }),
+    decide: async (_o, d) => { decided.push(d); card = { id: 'card-1', status: 'pending', kind: d.kind, payload: d.payload, deal_id: d.dealId }; return card; },
+    company: async () => c, count: async () => 0, madridHour: () => 12, todayStartIso: () => new Date().toISOString(),
+  };
+  const r = await withWallapop(() => new Response(itemPage(), { status: 200 }), () => offerOnListing(ctx, c, 'l-1', { price: 1500, send: true }));
+  assert.equal(r.created, true);
+  assert.equal(r.queued, true);
+  assert.equal(r.net, 625, '2,150 resale − 25 costs − 1,500');
+  assert.equal(decided[0].payload.numbers.offer, 1500);
+  assert.equal(decided[0].payload.from_chat, true);
+  assert.match(decided[0].payload.message, /1500/);
+  assert.match(offerLabel(r), /^Offer €1,500 on “MacBook Pro 14" M2 Max 32GB 1TB” — queued, but not going out yet: the Chrome extension isn't running/);
+  await assert.rejects(withWallapop(() => new Response(itemPage(), { status: 200 }), () => offerOnListing(ctx, c, 'l-1', { price: 2000 })), /more than they’re asking/);
+
+  await withdrawOffer(ctx, c, { decisionId: 'card-1', listingId: 'l-1', created: true, price: 1500 });
+  assert.ok(queries.some(q => q.table === 'compusam_decisions' && q.op === 'update' && q.body.status === 'expired'), 'the card is withdrawn');
+  assert.ok(queries.some(q => q.table === 'compusam_listings' && q.op === 'update' && q.body.status === 'shortlisted'), 'the listing waits for a spot again');
+  card = { ...card, send_status: 'sent' };
+  await assert.rejects(withdrawOffer(ctx, c, { decisionId: 'card-1', created: true }), /already sent/);
+});
+
+test('team chat: listings it mentions come as cards, and a question comes with tap-to-answer choices', async () => {
+  const c = company();
+  const { ctx } = chatCtx(c);
+  const base = ctx.db;
+  ctx.db = fakeDb((q) => {
+    if (q.table === 'compusam_appraisals' && q.sel?.startsWith('score')) {
+      return [
+        { score: 500, offer_price: 1710, walk_away_price: 1710, expected_net: 415, listing: { id: 'l-14', title: 'MacBook Pro 14" M2 Max', price: 1899, city: 'Madrid', url: 'u14', image: 'i14' } },
+        { score: 400, offer_price: 1795, walk_away_price: 1795, expected_net: 300, listing: { id: 'l-16', title: 'MacBook Pro 16" M2 Max', price: 1995, city: 'Getafe', url: 'u16', image: null } },
+      ];
+    }
+    return base._answer(q);
+  }, []);
+  let asked;
+  const ask = async (req) => {
+    asked = req;
+    return { cost: 0.001, out: { replies: [{ agent: 'closer', text: 'Two M2 Max are waiting [L1]: which one should get €1,500?', show: ['L1', 'L2', 'L7'] }], choices: ['The 14-inch at €1,899', 'The 16-inch at €1,995'], actions: [] } };
+  };
+  const r = await teamChat(ctx, 'o1', 'm2 max offer him 1500', { ask, ready: () => true });
+  assert.match(asked.userText, /WAITING FOR A SPOT[^\n]*\n- \[L1\] “MacBook Pro 14" M2 Max” · asking €1899 · suggested offer €1710/);
+  const m = r.messages[1];
+  assert.equal(m.text, 'Two M2 Max are waiting: which one should get €1,500?', 'refs are taken out of the text');
+  assert.deepEqual(m.data.listings.map(x => [x.listing_id, x.offer, x.state]), [['l-14', 1710, 'waiting for a spot'], ['l-16', 1795, 'waiting for a spot']]);
+  assert.deepEqual(m.data.choices, ['The 14-inch at €1,899', 'The 16-inch at €1,995']);
+});
+
+test('team chat: “the 14-inch one” after a question still points at the listings it showed', async () => {
+  const c = company();
+  const { ctx } = chatCtx(c);
+  const base = ctx.db;
+  const shownCard = { listing_id: 'l-14', title: 'MacBook Pro 14" M2 Max', price: 1899, offer: 1710 };
+  ctx.db = fakeDb((q) => {
+    if (q.table === 'compusam_chat' && q.op === 'select' && !q.single) return [{ author: 'closer', text: 'Which one should get €1,500?', data: { listings: [shownCard] }, created_at: new Date().toISOString() }];
+    if (q.table === 'compusam_appraisals' && q.filters.some(([p, k]) => p === 'in' && k === 'listing_id')) {
+      return [{ offer_price: 1710, walk_away_price: 1710, expected_net: 415, listing: { id: 'l-14', title: 'MacBook Pro 14" M2 Max', price: 1899, city: 'Madrid', url: 'u', image: null, status: 'shortlisted' } }];
+    }
+    return base._answer(q);
+  }, []);
+  let asked;
+  await teamChat(ctx, 'o1', 'The 14-inch at €1,899', { ask: async (req) => { asked = req; return { cost: 0, out: { replies: [{ agent: 'closer', text: 'On it.', show: [] }], choices: [], actions: [] } }; }, ready: () => true });
+  assert.match(asked.userText, /LISTINGS SHOWN IN THE CHAT RECENTLY:\n- \[L1\] “MacBook Pro 14" M2 Max” · asking €1899 · suggested offer €1710/);
+  assert.match(asked.userText, /closer: Which one should get €1,500\? \(showed: “MacBook Pro 14" M2 Max” €1899\)/);
 });

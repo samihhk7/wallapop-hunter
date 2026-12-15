@@ -1,12 +1,14 @@
 // Team chat: you and the eight employees in one conversation. Ask how it's going
 // or why something happened, or give an order in plain words: the employee whose
 // job it is answers, and orders the team can carry out are applied at once, each
-// with an Undo. Replies use the same monthly AI credit as the inbox.
+// with an Undo. Listings come as cards with Offer buttons; when the team asks a
+// question, the likely answers are one tap. Replies use the same monthly AI
+// credit as the inbox (the Offer buttons use none).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Send, Undo2, X } from 'lucide-react';
+import { ExternalLink, Send, Undo2, X } from 'lucide-react';
 import {
-  sendTeamChat, undoTeamOrder, updateCompany,
-  type ChatMessage, type Company, type AgentStatus, type Orders,
+  sendTeamChat, undoTeamOrder, updateCompany, offerFromChat,
+  type ChatMessage, type ChatListing, type Company, type AgentStatus, type Orders,
 } from '../../lib/compusam';
 
 export interface AgentLook { role: string; color: string }
@@ -34,6 +36,8 @@ const ORDER_LISTS: [keyof Orders, string, string][] = [
 ];
 const CAN_DO = [
   'How things are going, and why (no offers? a deal skipped?)',
+  'Offer an amount on a deal: “offer him €1,500 for the M2 Max”',
+  'Send or skip a card on your desk',
   'Add, pause or turn back on a search',
   'Change a house rule: minimum profit, offers per day, money limit…',
   'Pause or bring back an employee',
@@ -44,6 +48,7 @@ const CAN_DO = [
 
 const name = (a: string) => a[0].toUpperCase() + a.slice(1);
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
+const euro = (n: number | null | undefined) => (n == null ? '—' : `€${Math.round(Number(n)).toLocaleString('es-ES')}`);
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Madrid' });
 
 export default function TeamChat({ company, messages, agents, look, onChanged, onToast }: Props) {
@@ -53,6 +58,7 @@ export default function TeamChat({ company, messages, agents, look, onChanged, o
   const [spendNow, setSpendNow] = useState<number | null>(null);
   const [undoing, setUndoing] = useState<string | null>(null);
   const [undone, setUndone] = useState<Set<string>>(() => new Set());   // undone here, before the refresh shows it
+  const [offering, setOffering] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
 
   // What came back from a send stays until the next refresh has it too
@@ -91,6 +97,25 @@ export default function TeamChat({ company, messages, agents, look, onChanged, o
     onChanged();
   };
 
+  // Offer buttons on a listing card: queued for your Chrome straight away (no AI)
+  const offer = async (l: ChatListing, price: number | null) => {
+    if (offering) return;
+    setOffering(l.decision_id ?? l.listing_id);
+    const r = await offerFromChat({ listing_id: l.listing_id, decision_id: l.decision_id, price, send: true, title: l.title });
+    setOffering(null);
+    if (!r.ok) { onToast(`Didn’t work: ${r.error ?? 'unknown error'}`); return; }
+    setExtra(prev => [...prev, ...(r.messages ?? [])]);
+    onChanged();
+  };
+  const otherAmount = (l: ChatListing) => {
+    const raw = window.prompt(`Your offer in € for “${l.title}” (asking ${euro(l.price)}${l.offer != null ? `, suggested ${euro(l.offer)}` : ''}):`);
+    if (raw == null) return;
+    const price = Math.round(Number(raw.replace(',', '.').replace(/[^0-9.]/g, '')));
+    if (!(price > 0)) { onToast('That doesn’t look like a price'); return; }
+    offer(l, price);
+  };
+  const lastId = all.length ? all[all.length - 1].id : null;
+
   const dropOrder = async (list: keyof Orders, text: string) => {
     const next = { ...orders, [list]: ((orders[list] ?? []) as { text?: string }[]).filter(o => o.text !== text) };
     if (await updateCompany({ orders: next })) { onToast('Order removed'); onChanged(); }
@@ -118,7 +143,9 @@ export default function TeamChat({ company, messages, agents, look, onChanged, o
               <div key={m.id} className="flex flex-col gap-3">
                 {divider && <div className="text-center text-[11px] uppercase tracking-wider text-inksoft">{divider}</div>}
                 {m.author === 'you' ? <Mine text={m.text} at={m.created_at} /> : (
-                  <Theirs m={m} look={look[m.author]} undoing={undoing} undone={undone} onUndo={undo} />
+                  <Theirs m={m} look={look[m.author]} undoing={undoing} undone={undone} onUndo={undo}
+                    offering={offering} onOffer={offer} onOtherAmount={otherAmount}
+                    choices={m.id === lastId && !pending ? m.data?.choices ?? [] : []} onChoose={send} />
                 )}
               </div>
             );
@@ -212,7 +239,11 @@ function Mine({ text, at }: { text: string; at: string }) {
   );
 }
 
-function Theirs({ m, look, undoing, undone, onUndo }: { m: ChatMessage; look?: AgentLook; undoing: string | null; undone: Set<string>; onUndo: (m: ChatMessage, i: number) => void }) {
+function Theirs({ m, look, undoing, undone, onUndo, offering, onOffer, onOtherAmount, choices, onChoose }: {
+  m: ChatMessage; look?: AgentLook; undoing: string | null; undone: Set<string>; onUndo: (m: ChatMessage, i: number) => void;
+  offering: string | null; onOffer: (l: ChatListing, price: number | null) => void; onOtherAmount: (l: ChatListing) => void;
+  choices: string[]; onChoose: (text: string) => void;
+}) {
   const color = look?.color ?? '#94a3b8';
   const wrap = m.data?.kind === 'wrapup';
   return (
@@ -221,16 +252,58 @@ function Theirs({ m, look, undoing, undone, onUndo }: { m: ChatMessage; look?: A
       <div className="min-w-0 max-w-[85%] flex flex-col gap-1.5">
         <div className="text-xs"><b style={{ color }}>{name(m.author)}</b>{look ? <span className="text-inksoft"> · {look.role}</span> : null}<span className="text-inksoft"> · {clock(m.created_at)}</span></div>
         <div className={`rounded-2xl rounded-tl-md px-3.5 py-2 text-sm whitespace-pre-wrap break-words ${wrap ? 'bg-void border border-line2' : 'bg-line/60'}`}>{m.text}</div>
+        {(m.data?.listings ?? []).map(l => (
+          <ListingCard key={`${l.decision_id ?? ''}${l.listing_id ?? ''}`} l={l} busy={offering === (l.decision_id ?? l.listing_id)} onOffer={onOffer} onOtherAmount={onOtherAmount} />
+        ))}
         {(m.data?.applied ?? []).map((x, i) => ({ ...x, undone: x.undone || undone.has(`${m.id}:${i}`) })).map((a, i) => (
           <div key={i} className={`flex items-center gap-2 text-xs rounded-lg px-2.5 py-1.5 border ${!a.ok ? 'border-amber-700 bg-amber-950/40 text-amber-200' : a.undone ? 'border-line text-inksoft' : 'border-green-800 bg-green-950/40 text-green-200'}`}>
             <span className={`flex-1 ${a.undone ? 'line-through' : ''}`}>{a.ok ? '✅' : '⚠'} {a.label}</span>
-            {a.ok && !a.undone && (
+            {a.ok && !a.undone && a.undo !== false && (
               <button type="button" disabled={undoing === `${m.id}:${i}`} onClick={() => onUndo(m, i)}
                 className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-green-800 hover:bg-green-900/40 disabled:opacity-50"><Undo2 size={12} /> Undo</button>
             )}
             {a.undone && <span>undone</span>}
           </div>
         ))}
+        {choices.length > 0 && (
+          <div className="flex flex-wrap gap-1.5" aria-label="Quick answers">
+            {choices.map(c => (
+              <button key={c} type="button" onClick={() => onChoose(c)}
+                className="px-3 min-h-[32px] rounded-full text-xs border border-accent/50 text-accent-light hover:bg-accent/15">{c}</button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// A listing in the chat: photo, price, what it would make, and Offer buttons
+function ListingCard({ l, busy, onOffer, onOtherAmount }: { l: ChatListing; busy: boolean; onOffer: (l: ChatListing, price: number | null) => void; onOtherAmount: (l: ChatListing) => void }) {
+  return (
+    <div className={`flex gap-3 rounded-xl border border-line2 bg-void p-2.5 ${busy ? 'opacity-60' : ''}`}>
+      {l.image
+        ? <img src={l.image} alt="" className="w-14 h-14 rounded-lg object-cover flex-none bg-panel" />
+        : <div aria-hidden="true" className="w-14 h-14 rounded-lg flex-none bg-panel" />}
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-semibold leading-snug break-words">{l.title}</div>
+        <div className="text-xs text-inksoft">Asking {euro(l.price)}{l.city ? ` · ${l.city}` : ''}{l.state ? ` · ${l.state}` : ''}</div>
+        {l.offer != null && (
+          <div className="text-xs text-ink2 mt-0.5">Offer {euro(l.offer)}{l.net != null ? <> → <b className="text-green-400">{l.net >= 0 ? '+' : '−'}{euro(Math.abs(l.net))}</b> if they accept</> : null}</div>
+        )}
+        <div className="flex flex-wrap items-center gap-1.5 mt-2">
+          {l.offer != null && (
+            <button type="button" disabled={busy} onClick={() => onOffer(l, l.offer)}
+              className="px-3 min-h-[32px] rounded-lg bg-accent text-void text-xs font-semibold disabled:opacity-50">Offer {euro(l.offer)}</button>
+          )}
+          <button type="button" disabled={busy} onClick={() => onOtherAmount(l)}
+            className="px-3 min-h-[32px] rounded-lg border border-line2 text-xs text-ink2 hover:text-ink disabled:opacity-50">Other amount…</button>
+          {l.url && (
+            <a href={l.url} target="_blank" rel="noopener noreferrer" className="px-2 min-h-[32px] flex items-center gap-1 text-xs text-inksoft hover:text-ink">
+              <ExternalLink size={12} /> Listing
+            </a>
+          )}
+        </div>
       </div>
     </div>
   );
