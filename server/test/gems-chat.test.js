@@ -423,3 +423,23 @@ test('team chat: “the 14-inch one” after a question still points at the list
   assert.match(asked.userText, /LISTINGS SHOWN IN THE CHAT RECENTLY:\n- \[L1\] “MacBook Pro 14" M2 Max” · asking €1899 · suggested offer €1710/);
   assert.match(asked.userText, /closer: Which one should get €1,500\? \(showed: “MacBook Pro 14" M2 Max” €1899\)/);
 });
+
+test('team chat: skipping a card that is queued to send takes it off the queue first; a sent one can’t be skipped', async () => {
+  let card = { id: 'd-1', status: 'approved', send_status: 'queued', kind: 'buy', payload: {} };
+  const queries = [];
+  const ctx = {
+    db: fakeDb((q) => {
+      if (q.table === 'compusam_decisions' && q.op === 'select' && q.single) return card;
+      if (q.table === 'compusam_decisions' && q.op === 'update') { card = { ...card, ...q.body }; return card; }
+      return [];
+    }, queries),
+    company: async () => company(), count: async () => 0, madridHour: () => 12, todayStartIso: () => new Date().toISOString(), log: async () => {},
+    updateDeal: async () => {}, rejectListing: async () => {}, deal: async () => null, listing: async () => null,
+  };
+  await applyOp(ctx, company(), { kind: 'skip', decisionId: 'd-1' });
+  const updates = queries.filter(q => q.table === 'compusam_decisions' && q.op === 'update').map(q => q.body);
+  assert.equal(updates[0].send_status, null, 'off the send queue');
+  assert.equal(updates[1].status, 'skipped');
+  card = { ...card, status: 'approved', send_status: 'sent' };
+  await assert.rejects(applyOp(ctx, company(), { kind: 'skip', decisionId: 'd-1' }), /already sent/);
+});

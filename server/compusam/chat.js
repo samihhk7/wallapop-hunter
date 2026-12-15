@@ -14,7 +14,7 @@ import { brainReady, AI_BUDGET_USD, askTeam } from './brain.js';
 import { must } from './context.js';
 import { gemsOf } from './valuation.js';
 import { fold, focused, chatSearch } from './orders.js';
-import { queueWait, answerDecision } from './actions.js';
+import { queueWait, answerDecision, unqueueDecision } from './actions.js';
 import { offerOnListing, offerOnCard, withdrawOffer, offerLabel } from './offers.js';
 
 export const TEAM = ['scout', 'appraiser', 'fixer', 'closer', 'inbox', 'dispatch', 'lister', 'ledger'];
@@ -240,6 +240,10 @@ export async function applyOp(ctx, company, op) {
       await withdrawOffer(ctx, company, op);
       return op;
     case 'skip': {
+      // A card queued to send (not sent yet) comes off the queue first
+      const d = must(await ctx.db.from('compusam_decisions').select('status, send_status').eq('owner_id', company.owner_id).eq('id', op.decisionId).maybeSingle(), 'load card');
+      if (d?.send_status === 'sent') throw new Error('that offer was already sent; the Inbox handles the reply');
+      if (d?.status === 'approved' && d.send_status === 'queued') await unqueueDecision(ctx, company.owner_id, op.decisionId);
       const r = await answerDecision(ctx, company.owner_id, op.decisionId, 'skip');
       if (!r.ok) throw new Error(r.error);
       return op;
