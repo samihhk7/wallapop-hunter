@@ -15,7 +15,10 @@ Lets the CompuSam team run your Wallapop inbox from this Chrome:
   seconds, then closes. It has to be on screen: Wallapop only draws its chat box
   on screen, so sending from hidden tabs doesn't work. The window doesn't take
   your keyboard. It won't send a message that's already in the chat.
-- Because of that, sending needs the screen on and unlocked. With the screen
+- Since 1.3.0 it also works when other windows cover that small window: before,
+  Wallapop stopped drawing the chat there and sends failed with "chat box not
+  found" or "send button stayed disabled".
+- Sending still needs the screen on and unlocked. With the screen
   locked, it keeps reading your inbox and holds the messages until you unlock.
 - Stops itself if Wallapop shows a CAPTCHA, a login page or anything unexpected.
 - Starts in **dry run**: opens the chat and fills the message without sending,

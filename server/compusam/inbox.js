@@ -11,7 +11,7 @@
 // Replies go out through the extension's send queue; replies and follow-ups are
 // unlimited, only new offers count towards the daily limit.
 import { brainReady, draftReply, AI_BUDGET_USD, checkBrain } from './brain.js';
-import { chatSpend } from './chat.js';
+import { chatSpend, teamPost } from './chat.js';
 import { inboxOrders } from './orders.js';
 import { shortName } from './negotiation.js';
 import { round5 } from './valuation.js';
@@ -185,8 +185,27 @@ export async function ingestInbox(ctx, company, payload) {
 // renews, which isn't worth a message.
 const EXT_ERROR_GRACE_MS = 5 * 60000;
 const extState = new Map(); // owner → { err, since, announced }
+// The newest extension in the repo; an older one gets one note in the team chat
+export const EXT_LATEST = '1.3.0';
+export const olderVersion = (v, than) => {
+  const a = String(v || '0').split('.').map(Number), b = String(than).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  return false;
+};
+const toldAbout = new Map(); // owner → extension version already told about (this run)
+async function tellToUpdate(ctx, owner, version) {
+  if (!version || !olderVersion(version, EXT_LATEST) || toldAbout.get(owner) === version) return;
+  toldAbout.set(owner, version);
+  const already = await ctx.count('compusam_chat', q => q.eq('owner_id', owner).eq('author', 'closer').ilike('text', `%version ${version}%${EXT_LATEST}%`)).catch(() => 0);
+  if (already) return;
+  const text = `Your Chrome extension is version ${version}; ${EXT_LATEST} fixes offers and replies that failed with “chat box not found” or “send button stayed disabled” when its small window was covered by other windows. To update: open chrome://extensions in Chrome and press ↻ (reload) on CompuSam Auto-send.`;
+  await ctx.log(owner, 'closer', text);
+  await teamPost(ctx, owner, 'closer', text).catch(e => console.error('[compusam] update note failed:', e.message));
+}
+
 export async function extensionHello(ctx, company, body = {}) {
   const owner = company.owner_id;
+  await tellToUpdate(ctx, owner, body.version).catch(e => console.error('[compusam] version check failed:', e.message));
   must(await ctx.db.from('compusam_company').update({ ext_seen_at: new Date().toISOString(), ext_live: body.mode === 'live' }).eq('owner_id', owner), 'extension heartbeat');
   const err = body.inbox ? String(body.inbox).slice(0, 200) : null;
   const prev = extState.get(owner);

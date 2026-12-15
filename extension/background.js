@@ -227,7 +227,11 @@ async function sendNext(s, manual) {
     return null;
   }
 
-  const url = job.openUrl || `https://es.wallapop.com/app/chat?itemId=${encodeURIComponent(job.itemId)}`;
+  // cs_send=1 marks this as CompuSam's send window, so frames.js keeps the chat
+  // drawing even if other windows cover it
+  const target = new URL(job.openUrl || `https://es.wallapop.com/app/chat?itemId=${encodeURIComponent(job.itemId)}`);
+  target.searchParams.set('cs_send', '1');
+  const url = target.toString();
   let win = null, result;
   // Keeps Chrome from putting this worker to sleep mid-send (it did, and sends hung)
   const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), 15_000);
@@ -311,7 +315,13 @@ async function sendInPage(message, dryRun) {
     box = document.querySelector('textarea.wallapop-chat-input__textarea');
     if (!box) await wait(500);
   }
-  if (!box) return { ok: false, error: 'chat box not found (listing gone, or Wallapop changed its page)' };
+  const covered = () => document.visibilityState === 'hidden';
+  if (!box) {
+    const why = covered() ? ' — the send window was covered by other windows'
+      : document.querySelector('wallapop-chat-input') ? ' — the chat loaded but its box never appeared'
+      : ' (listing gone, or Wallapop changed its page)';
+    return { ok: false, hidden: covered(), error: `chat box not found${why}` };
+  }
   if (message.length > 300) return { ok: false, error: 'message longer than 300 characters' };
   // Already in the chat (an earlier attempt got through without reporting back): don't send it twice
   const probe = message.slice(0, 40);
@@ -325,9 +335,15 @@ async function sendInPage(message, dryRun) {
   box.dispatchEvent(new Event('change', { bubbles: true }));
   await wait(600);
 
-  const send = document.querySelector('button.wallapop-chat-input__send-button');
+  // The Send button switches on once Wallapop has redrawn: give it up to 8 seconds
+  let send = null;
+  for (let i = 0; i < 16; i++) {
+    send = document.querySelector('button.wallapop-chat-input__send-button');
+    if (send && !send.disabled) break;
+    await wait(500);
+  }
   if (!send) return { ok: false, error: 'send button not found' };
-  if (send.disabled) return { ok: false, error: 'send button stayed disabled' };
+  if (send.disabled) return { ok: false, hidden: covered(), error: `send button stayed disabled${covered() ? ' — the send window was covered by other windows' : ''}` };
   if (dryRun) return { ok: true, dryRun: true };
 
   send.click();

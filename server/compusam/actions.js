@@ -13,6 +13,7 @@ const OPEN_DEALS = ['proposed', 'offered', 'negotiating'];
 // Send failures that happen before the message is sent, and usually pass
 const RETRYABLE = /frame with id|no tab with id|tab was closed|no answer from the page|chat box not found|send button stayed disabled|send button not found|never finished loading/i;
 const SEND_RETRIES = 1;
+const COVERED_RETRIES = 10;  // the send window was covered: says nothing about the listing, so keep trying a while
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // The Chrome extension checked in recently and is sending for real (not dry run)
@@ -129,6 +130,19 @@ export async function reportSend(ctx, company, decisionId, result = {}) {
       d.kind === 'chat' ? `💬 ${d.payload?.nudge ? 'Followed up' : 'Replied'} (${d.title}): “${d.payload.message}”` : `🤖 Sent from your Wallapop: “${d.payload.message}” → ${name}.`,
       d.deal_id ? { deal_id: d.deal_id } : null);
     return { ok: true };
+  }
+
+  // The extension's window was covered by other windows (extension 1.3+ says so):
+  // nothing wrong with the listing or the message, so try again next minute
+  if (!result.ok && result.hidden && !result.blocked) {
+    const covered = Number(d.payload?.covered_tries) || 0;
+    if (covered < COVERED_RETRIES) {
+      must(await ctx.db.from('compusam_decisions').update({
+        decided_at: new Date().toISOString(), send_error: String(result.error).slice(0, 300), payload: { ...(d.payload || {}), covered_tries: covered + 1 },
+      }).eq('id', d.id).eq('send_status', 'queued'), 'retry covered send');
+      if (!covered) await ctx.log(owner, d.kind === 'chat' ? 'inbox' : 'closer', `Auto-send for “${name}”: the extension's small window was covered by other windows, so Wallapop didn't draw the chat. Trying again every minute.`, d.deal_id ? { deal_id: d.deal_id } : null);
+      return { ok: true, retry: true };
+    }
   }
 
   // A hiccup before anything was typed or sent (the window closed, the chat was
