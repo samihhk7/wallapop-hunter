@@ -182,7 +182,7 @@ function chatCtx(c, { stored = [] } = {}) {
     if (q.table === 'compusam_agent_status' && q.single) return { stats: { ai_month: new Date().toISOString().slice(0, 7), ai_usd: 0.4 } };
     return [];
   };
-  const ctx = { db: fakeDb(answer, queries), company: async () => c, log: async () => {}, count: async () => 0, todayStartIso: () => new Date(Date.now() - 3600000).toISOString() };
+  const ctx = { db: fakeDb(answer, queries), company: async () => c, log: async () => {}, count: async () => 0, todayStartIso: () => new Date(Date.now() - 3600000).toISOString(), madridHour: () => 12 };
   return { ctx, queries, stored };
 }
 
@@ -208,6 +208,7 @@ test('team chat: the right employee answers, orders are carried out and can be u
   assert.deepEqual(applied.map(a => a.ok), [true, true, false]);
   assert.match(applied[2].label, /^Couldn’t do that: €99,999 is outside/);
   assert.match(asked.userText, /TEAM SNAPSHOT[\s\S]*HOUSE RULES: minimum profit €50[\s\S]*THE OWNER'S NEW MESSAGE\nLook for Steam Deck/);
+  assert.match(asked.userText, /SENDING: offers and replies are NOT going out right now, because the Chrome extension isn't running/, 'so it can say why nothing goes out');
   assert.equal(c.min_net_flip, 70);
   const added = queries.find(q => q.table === 'compusam_searches' && q.op === 'insert');
   assert.deepEqual(added.body, { owner_id: 'o1', keyword: 'steam deck oled', kind: 'flip', max_price: 380, min_price: null, active: true });

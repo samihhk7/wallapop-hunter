@@ -14,6 +14,7 @@ import { brainReady, AI_BUDGET_USD, askTeam } from './brain.js';
 import { must } from './context.js';
 import { gemsOf } from './valuation.js';
 import { fold, focused, chatSearch } from './orders.js';
+import { queueWait } from './actions.js';
 
 export const TEAM = ['scout', 'appraiser', 'fixer', 'closer', 'inbox', 'dispatch', 'lister', 'ledger'];
 const NAME = { scout: 'Scout', appraiser: 'Appraiser', fixer: 'Fixer', closer: 'Closer', inbox: 'Inbox', dispatch: 'Dispatch', lister: 'Lister', ledger: 'Ledger' };
@@ -280,6 +281,9 @@ export async function teamSnapshot(ctx, company, searches, text) {
   const lines = [];
   lines.push(`NOW: ${dayHm(new Date())} (Madrid)`);
   lines.push(`HOUSE RULES: minimum profit €${c.min_net_flip} per flip, €${c.min_net_repair} per repair; most paid for one item €${c.max_buy_price}; money limit for agreed deals €${c.max_stock_value}; new offers sent per day: ${c.messages_per_day}; pickups up to ${c.max_pickup_km} km from ${c.home_label}; quiet hours ${String(c.quiet_start_hour).padStart(2, '0')}:00–${String(c.quiet_end_hour).padStart(2, '0')}:00; offers autopilot ${c.autopilot_offers ? 'on' : 'off'}; inbox autopilot ${c.inbox_autopilot ? 'on' : 'off'}; lowest selling price ${Math.round((Number(c.sell_floor_pct) || 0.9) * 100)}% of the listed price; monthly goal €${c.monthly_goal}.`);
+  // Whether messages are actually going out (the Chrome extension sends them)
+  const wait = queueWait(c, { hour: ctx.madridHour(), offersToday: Number(statusOf.closer?.stats?.offers_sent_today) || 0 });
+  lines.push(`SENDING: ${wait ? `offers and replies are NOT going out right now, because ${wait}` : 'the Chrome extension is running and sending'}. Extension last checked in: ${c.ext_seen_at ? dayHm(c.ext_seen_at) : 'never'}${c.ext_live ? '' : ' (dry run)'}.`);
   lines.push(`PAUSED EMPLOYEES: ${(c.paused_agents || []).join(', ') || 'none'}`);
   lines.push(`STANDING ORDERS: avoid: ${(o.avoid || []).map(i => `“${i.text}”`).join(', ') || 'none'} | inbox notes: ${(o.inbox || []).map(i => `“${i.text}”`).join(', ') || 'none'} | focus: ${(o.focus || []).map(i => `“${i.text}”`).join(', ') || 'none'}`);
   lines.push(`SEARCHES (${searches.length}): ${searches.map(s => `“${s.keyword}”${s.kind === 'repair' ? ' [repair]' : ''}${s.max_price ? ` ≤€${s.max_price}` : ''}${s.active ? '' : ' (paused)'}`).join(', ')}`);
