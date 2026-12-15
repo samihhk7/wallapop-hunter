@@ -7,6 +7,7 @@ import { scrapeWallapop, fetchWallapopItemPage, isWallapopItemUrl } from './wall
 import { createCompusam, startCompusam } from './compusam/index.js';
 import { answerDecision, dealAction, changeOffer, companyBySendKey, sendQueue, reportSend, unqueueDecision } from './compusam/actions.js';
 import { ingestInbox, takeOverChat, setOwnReply, extensionHello } from './compusam/inbox.js';
+import { teamChat, undoOrder } from './compusam/chat.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -287,6 +288,30 @@ app.post('/api/compusam/decisions/:id/offer', auth, async (req, res) => {
     res.status(r.ok ? 200 : 400).json(r);
   } catch (e) {
     console.error('change offer failed:', e.message);
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+// Team chat: you write, the right employee answers (Claude, same monthly AI budget
+// as the inbox) and carries out orders; "Undo" reverses one
+app.post('/api/compusam/chat', auth, async (req, res) => {
+  try {
+    const r = await teamChat(compusam, req.userId, req.body?.text);
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) {
+    console.error('team chat failed:', e.message);
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
+app.post('/api/compusam/chat/undo', auth, async (req, res) => {
+  const id = Number(req.body?.id), index = Number(req.body?.index);
+  if (!Number.isInteger(id) || !Number.isInteger(index) || index < 0) return res.status(400).json({ ok: false, error: 'bad id' });
+  try {
+    const r = await undoOrder(compusam, req.userId, id, index);
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) {
+    console.error('chat undo failed:', e.message);
     res.status(500).json({ ok: false, error: e.message });
   }
 });

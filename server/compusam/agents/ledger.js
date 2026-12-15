@@ -1,8 +1,10 @@
 // LEDGER — keeps the books: profit this month against the goal, pace, money tied
 // up in stock, what the pipeline is worth, and which products really make money.
-// Sends the morning summary at 07:30 and tidies old data once a day.
+// Sends the morning summary at 07:30, the team-chat wrap-up at 21:00, and tidies
+// old data once a day.
 import { monthSummary, averageNet, bestProducts } from '../money.js';
 import { must } from '../context.js';
+import { dailyWrapUp } from '../chat.js';
 
 const PIPELINE = ['offered', 'negotiating', 'accepted', 'ready', 'repairing', 'listed'];
 
@@ -62,6 +64,8 @@ export const ledger = {
         await ctx.db.from('compusam_events').delete().eq('owner_id', owner).lt('created_at', new Date(now - 60 * 86400000).toISOString());
       }
     }
+
+    await dailyWrapUp(ctx, company, now).catch(e => console.error('[compusam] wrap-up failed:', e.message));
 
     return {
       line: `€${s.profit} of €${s.goal} · pace €${s.pace}`,

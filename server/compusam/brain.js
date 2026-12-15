@@ -120,3 +120,19 @@ export async function draftReply({ facts, history }) {
   }
   return { cost, out: response.parsed_output };
 }
+
+// The team chat (chat.js): one structured answer — who replies, what they say,
+// and which orders to carry out. → { out: parsed object or null, cost: $ spent }
+export async function askTeam({ system, userText, schema }) {
+  const response = await getClient().beta.messages.parse({
+    model: MODEL,
+    max_tokens: 3000,
+    ...(FALLBACKS ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
+    output_config: { effort: 'low', format: betaZodOutputFormat(schema) },
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: userText }],
+  });
+  const cost = costUsd(response.usage, MODEL);
+  if (response.stop_reason === 'refusal' || !response.parsed_output) return { cost, out: null };
+  return { cost, out: response.parsed_output };
+}

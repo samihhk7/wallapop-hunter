@@ -11,6 +11,8 @@
 // Replies go out through the extension's send queue; replies and follow-ups are
 // unlimited, only new offers count towards the daily limit.
 import { brainReady, draftReply, AI_BUDGET_USD, checkBrain } from './brain.js';
+import { chatSpend } from './chat.js';
+import { inboxOrders } from './orders.js';
 import { shortName } from './negotiation.js';
 import { round5 } from './valuation.js';
 import { fetchWallapopItemPage } from '../wallapop.js';
@@ -239,6 +241,7 @@ export const inbox = {
     const month = new Date().toISOString().slice(0, 7);
     const prev = must(await ctx.db.from('compusam_agent_status').select('stats').eq('owner_id', owner).eq('agent', 'inbox').maybeSingle(), 'load inbox stats');
     const spend = { month, usd: prev?.stats?.ai_month === month ? Number(prev.stats.ai_usd) || 0 : 0, base: prev?.stats || {} };
+    spend.chat = await chatSpend(ctx, owner, month); // the team chat uses the same monthly budget
 
     const todo = must(await ctx.db.from('compusam_conversations').select('*')
       .eq('owner_id', owner).eq('needs_reply', true).eq('mode', 'auto')
@@ -270,10 +273,11 @@ export const inbox = {
     return {
       line: !brainReady() ? 'Reading chats; AI replies need ANTHROPIC_API_KEY on the server'
         : !brain.ok ? `⚠ AI replies off: ${brain.error}`
-        : spend.usd >= AI_BUDGET_USD ? `AI budget for this month used ($${AI_BUDGET_USD}); new chats come to you`
+        : spend.usd + spend.chat >= AI_BUDGET_USD ? `AI budget for this month used ($${AI_BUDGET_USD}); new chats come to you`
         : answered || followed ? `Answered ${answered} chat${answered === 1 ? '' : 's'}${followed ? `, ${followed} follow-up${followed === 1 ? '' : 's'}` : ''}`
         : yours ? `${yours} chat${yours === 1 ? '' : 's'} need${yours === 1 ? 's' : ''} you` : 'Inbox under control',
-      stats: { replied_today: repliedToday, needs_you: yours, active_chats: waitingOnThem, ai_month: month, ai_usd: Math.round(spend.usd * 10000) / 10000, ai_budget_usd: AI_BUDGET_USD },
+      stats: { replied_today: repliedToday, needs_you: yours, active_chats: waitingOnThem, ai_month: month, ai_usd: Math.round(spend.usd * 10000) / 10000,
+        ai_chat_usd: Math.round(spend.chat * 10000) / 10000, ai_total_usd: Math.round((spend.usd + spend.chat) * 10000) / 10000, ai_budget_usd: AI_BUDGET_USD },
     };
   },
 };
@@ -321,7 +325,7 @@ async function answerChat(ctx, company, conv, spend = null) {
     await toYou(ctx, company, conv, history, { reply: '', why: `AI replies are off (${brain.error})` });
     return markHandled(ctx, conv, history);
   }
-  if (spend && spend.usd >= AI_BUDGET_USD) {
+  if (spend && spend.usd + (spend.chat || 0) >= AI_BUDGET_USD) {
     await toYou(ctx, company, conv, history, { reply: '', why: `this month's AI budget ($${AI_BUDGET_USD}) is used up` });
     return markHandled(ctx, conv, history);
   }
@@ -341,7 +345,7 @@ async function answerChat(ctx, company, conv, spend = null) {
   if (spend) {
     // Save the spend straight away, so a crash later in this run can't lose it
     spend.usd += drafted.cost;
-    await ctx.status(owner, 'inbox', { stats: { ...spend.base, ai_month: spend.month, ai_usd: Math.round(spend.usd * 10000) / 10000, ai_budget_usd: AI_BUDGET_USD } });
+    await ctx.status(owner, 'inbox', { stats: { ...spend.base, ai_month: spend.month, ai_usd: Math.round(spend.usd * 10000) / 10000, ai_total_usd: Math.round((spend.usd + (spend.chat || 0)) * 10000) / 10000, ai_budget_usd: AI_BUDGET_USD } });
   }
   const out = checkReply(drafted.out, facts);
   const their = theirLatest(history);
@@ -389,7 +393,8 @@ function factsFor(company, conv, deal, listing) {
         `Plan: ${deal.logistics === 'pickup' ? `collect in person around ${company.home_label}, paying cash or Bizum`
           : deal.logistics === 'ship' ? 'buy with Wallapop shipping' : 'buy with Wallapop shipping, or collect in person if they prefer'}.`,
         'When a price is agreed, confirm it warmly and say you\'ll confirm the details (shipping or pickup) shortly. Do not arrange them yourself.',
-      ].join('\n'),
+        inboxOrders(company.orders),
+      ].filter(Boolean).join('\n'),
     };
   }
   const p = sellingPrices(conv.item_price, Number(company.sell_floor_pct) || 0.9, conv.floor_price);
@@ -407,6 +412,7 @@ function factsFor(company, conv, deal, listing) {
       `The owner ships with Wallapop shipping (the buyer buys or sends an offer from the listing, and the owner accepts it) or hands over in person around ${company.home_label}.`,
       conv.item_status === 'reserved' ? 'The item is RESERVED for someone else right now: say so, and offer to let them know if it frees up.' : '',
       'When a price is agreed: confirm it, and say that for shipping they can send that offer from the listing with shipping and you\'ll accept it, or ask which day suits them to meet.',
+      inboxOrders(company.orders),
     ].filter(Boolean).join('\n'),
   };
 }

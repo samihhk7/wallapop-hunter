@@ -1,0 +1,340 @@
+// Hidden gems (misspelled and vague ads, price typos, sellers who don't know the
+// value) and the team chat. Run with: npm test (from server/)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  productTypeOf, modelAndVariant, fixTypos, misspelling, isVagueTitle, modelFromDescription, storageFromDescription,
+  withSpecsFrom, priceTypo, sellerClue, untested, attention, extrasIn, gemsOf, gemBoost,
+} from '../compusam/valuation.js';
+import { classify } from '../compusam/listings.js';
+import { avoidHit, focused, inboxOrders } from '../compusam/orders.js';
+import { checkAction, inverse, applyOp, teamChat, undoOrder, dailyWrapUp } from '../compusam/chat.js';
+import { typoSearches, pickSearches } from '../compusam/agents/scout.js';
+import { config as wallapopConfig, _resetForTests as resetWallapop } from '../wallapop.js';
+
+// ─── Reading the ad ─────────────────────────────────────────
+test('misspelled names are read as the real product, and flagged', () => {
+  assert.deepEqual(modelAndVariant('ipone 13 128gb'), { model: 'iphone 13', variant: 'iphone 13 128GB' });
+  assert.equal(modelAndVariant('Airpod pro 2').model, 'airpods pro 2');
+  assert.equal(modelAndVariant('Mac book air m1 13"').variant, 'macbook air m1 13in');
+  assert.equal(modelAndVariant('Nintendo swich oled').model, 'switch oled');
+  assert.equal(modelAndVariant('play 5 slim').model, 'ps5 slim');
+  assert.equal(productTypeOf('Steam dek 512GB'), 'steamdeck');
+  assert.equal(misspelling('ipone 13 128gb'), 'ipone');
+  assert.equal(misspelling('Airpod pro 2'), 'Airpod');
+  assert.equal(misspelling('iPhone 13 Pro'), null, 'the usual name is not a misspelling');
+  assert.equal(misspelling('MacbookPro M1'), null, 'a missing space is not a misspelling');
+  assert.equal(fixTypos('iPhone 15 Pro'), 'iPhone 15 Pro', 'correct names are left alone');
+  assert.equal(modelAndVariant('Pantalla ipone 12').model, null, 'a part is still a part');
+});
+
+test('a vague title is read from the description when it names exactly one model', () => {
+  assert.deepEqual(classify('Móvil Apple', 'Es un iPhone 14 Pro de 256 GB, batería 88%'),
+    { product_type: 'iphone', model: 'iphone 14 pro', variant: 'iphone 14 pro 256GB', condition: 'working' });
+  assert.equal(classify('Portátil Apple', 'MacBook Air M1 13 pulgadas, 8GB').variant, 'macbook air m1 13in');
+  assert.equal(classify('Consola Nintendo', 'Switch OLED blanca con juegos').model, 'switch oled');
+  assert.equal(classify('Consola Sony', 'PlayStation 5 slim con lector, 1TB').model, 'ps5 slim');
+  assert.equal(classify('Móvil Apple', 'Apple · iPhone 15 Pro · 256 GB · Blanco').variant, 'iphone 15 pro 256GB', "Wallapop's own fields");
+  assert.equal(classify('Teléfono en buen estado', 'iphone 13 o iphone 14, no sé').model, null, 'two models: not sure');
+  assert.equal(classify('Móvil', 'funda compatible con iPhone 12').model, null, 'only mentioned as compatible');
+  assert.equal(classify('Apple Watch Series 8', 'vinculado a mi iPhone 14 Pro').model, null, 'the title names another product');
+  assert.equal(isVagueTitle('Móvil Apple'), true);
+  assert.equal(isVagueTitle('iPhone 13'), false);
+  assert.equal(modelFromDescription('Auriculares Apple', 'AirPods Pro 2 con estuche USB-C').model, 'airpods pro 2');
+});
+
+test('the exact storage or chip comes from the description when the title leaves it out', () => {
+  assert.equal(classify('iPhone 14 Pro', 'Capacidad 256GB, color morado').variant, 'iphone 14 pro 256GB');
+  assert.equal(classify('iPhone 13', 'De 128gb o 256gb, no recuerdo').variant, null, 'two sizes: not sure');
+  assert.equal(classify('MacBook Pro', 'Chip M1 Pro, 14 pulgadas, 16GB RAM 512GB').variant, 'macbook pro m1 pro 14in');
+  assert.equal(storageFromDescription('le quedan 50gb libres de 128 GB'), '128GB');
+  assert.deepEqual(withSpecsFrom('M2 y M1', { title: 'MacBook Air', type: 'macbook', model: 'macbook air', variant: null }), { model: 'macbook air', variant: null });
+});
+
+// ─── Hidden gems ────────────────────────────────────────────
+test('price typos: a different price in the description, or a missing zero', () => {
+  assert.deepEqual(priceTypo({ asking: 45, market: 450, description: 'iPhone 13 perfecto. Precio 450€ negociables' }), { kind: 'description', real: 450 });
+  assert.deepEqual(priceTypo({ asking: 45, market: 450, description: 'Perfecto estado' }), { kind: 'zero', real: 450 });
+  assert.equal(priceTypo({ asking: 45, market: 450, description: 'Me costó 1100€ hace un año' })?.kind, 'zero', 'what it cost new is not the price');
+  assert.equal(priceTypo({ asking: 300, market: 450, description: 'Precio 450€' }), null, 'not cheap enough to be a typo');
+  assert.equal(priceTypo({ asking: 120, market: 450, description: 'nada' }), null, 'cheap, but not a tenth');
+});
+
+test('sellers who may not know the value, and untested items', () => {
+  assert.equal(sellerClue('Era de mi padre, no sé mucho de móviles'), 'era de mi padre');
+  assert.equal(sellerClue('No sé el modelo exacto, lo encontré limpiando'), 'no se el modelo');
+  assert.equal(sellerClue('Vaciando el piso de mi abuela'), 'vaciando el piso');
+  assert.equal(sellerClue('Perfecto estado, con factura'), null);
+  assert.equal(untested('Sin probar, no tengo cargador'), 'sin probar');
+  assert.equal(untested('Precintado, sin probar'), null, 'sealed is not untested');
+});
+
+test('few views means few competing buyers; many saves means it goes fast', () => {
+  const now = Date.parse('2026-12-15T12:00:00Z');
+  const at = (h) => new Date(now - h * 3600000).toISOString();
+  assert.equal(attention({ views: 9, likes: 0, listedAt: at(5), now }).quiet, true);
+  assert.match(attention({ views: 9, likes: 0, listedAt: at(5), now }).note, /^👀 Only 9 views in 5 h/);
+  assert.equal(attention({ views: 80, likes: 7, listedAt: at(1), now }).hot, true);
+  assert.equal(attention({ views: 9, likes: 0, listedAt: at(1), now }), null, 'too soon to tell');
+  assert.equal(attention({ views: 200, likes: 2, listedAt: at(10), now }), null);
+});
+
+test('extras in the box add a little resale value, capped', () => {
+  assert.deepEqual(extrasIn('PS5 slim con 2 mandos y 4 juegos', 'ps5', 450), { value: 31, note: '🎁 Comes with 1 extra controller and 4 games: about +€31 resale' });
+  assert.equal(extrasIn('iPhone 15 Pro con AppleCare+ hasta 2027', 'iphone', 800).value, 32);
+  assert.equal(extrasIn('iPhone 15 Pro sin AppleCare', 'iphone', 800), null);
+  assert.equal(extrasIn('Switch OLED con mando pro y 10 juegos', 'switch', 200).value, 30, 'capped at 15% of resale');
+  assert.equal(extrasIn('PS5 con un mando', 'ps5', 450), null, 'one controller is the normal box');
+});
+
+test('gems are read back from the notes and rank deals higher, within reason', () => {
+  const notes = ['⚠ HIGH RISK: x', '💎 The seller may not know…', '🔤 Misspelled “ipone”…', '3 comparable listings'];
+  assert.deepEqual(gemsOf(notes), ['clueless', 'misspelled']);
+  assert.ok(Math.abs(gemBoost(['clueless', 'misspelled']) - 1.265) < 1e-9);
+  assert.equal(gemBoost(['clueless', 'misspelled', 'vague', 'quiet', 'hot', 'cut']), 1.4, 'capped');
+  assert.equal(gemBoost([]), 1);
+});
+
+// ─── Standing orders ────────────────────────────────────────
+test('standing orders: avoid, focus and inbox notes', () => {
+  const orders = { avoid: [{ text: 'iPhone 11' }, { text: 'reacondicionado' }], focus: [{ text: 'switch' }], inbox: [{ text: 'Solo quedo los fines de semana' }] };
+  assert.equal(avoidHit(orders, { title: 'iPhone 11 128GB', description: '' }), 'iPhone 11');
+  assert.equal(avoidHit(orders, { title: 'iPhone 12', description: 'mejor que el iphone 11' }), null, 'a model is matched in the title only');
+  assert.equal(avoidHit(orders, { title: 'iPhone 13', description: 'Reacondicionado por Apple' }), 'reacondicionado');
+  assert.equal(avoidHit(orders, { title: 'iPhone 110', description: '' }), null, 'whole words only');
+  assert.equal(focused(orders, 'nintendo switch oled'), true);
+  assert.equal(focused(orders, 'ps5'), false);
+  assert.match(inboxOrders(orders), /standing instructions[\s\S]*- Solo quedo los fines de semana/);
+  assert.equal(inboxOrders({}), '');
+});
+
+test('scout: misspelling searches for the products you search, scanned less often', () => {
+  const searches = [{ id: 'a', keyword: 'iphone 14', kind: 'flip', active: true }, { id: 'b', keyword: 'airpods pro 2', kind: 'flip', active: true }, { id: 'c', keyword: 'ps5', kind: 'flip', active: false }];
+  const typos = typoSearches(searches).map(t => t.keyword);
+  assert.deepEqual(typos, ['ipone', 'iphon', 'aifon', 'airpod pro', 'air pods']);
+  const now = Date.now();
+  const all = [{ id: 'a', last_run_at: new Date(now - 120000).toISOString() }, { id: 'typo:ipone', last_run_at: new Date(now - 240000).toISOString() }];
+  assert.equal(pickSearches(all, new Map([['typo:ipone', 0.4]]), now, 1)[0].id, 'a', 'a typo search waiting twice as long still goes after yours');
+});
+
+// ─── Team chat: orders ──────────────────────────────────────
+const company = () => ({
+  owner_id: 'o1', min_net_flip: 50, min_net_repair: 60, max_buy_price: 400, max_stock_value: 2500, messages_per_day: 100, max_pickup_km: 30,
+  monthly_goal: 1500, quiet_start_hour: 23, quiet_end_hour: 9, sell_floor_pct: 0.9, autopilot_offers: true, inbox_autopilot: true, paused_agents: [],
+  home_label: 'Madrid', orders: { avoid: [{ text: 'iphone 11' }] },
+});
+const searches = () => [{ id: 's1', keyword: 'nintendo switch oled', kind: 'flip', active: true }, { id: 's2', keyword: 'ps5', kind: 'flip', active: false }];
+const act = (a) => ({ keyword: null, text: null, setting: null, value: null, agent: null, max_price: null, kind: null, ...a });
+
+test('team chat: orders are checked against what the code allows', () => {
+  const c = company(), s = searches();
+  const add = checkAction(c, s, act({ type: 'add_search', keyword: 'Steam Deck OLED', max_price: 380 }));
+  assert.equal(add.ok, true);
+  assert.equal(add.label, 'Added the search “steam deck oled” (up to €380)');
+  assert.equal(checkAction(c, s, act({ type: 'add_search', keyword: 'nintendo switch oled' })).ok, false, 'already there');
+  assert.equal(checkAction(c, s, act({ type: 'add_search', keyword: 'PS5' })).op.kind, 'search_active', 'a paused one is turned back on');
+  assert.equal(checkAction(c, s, act({ type: 'pause_search', keyword: 'switch' })).label, 'Paused the “nintendo switch oled” search');
+  const min = checkAction(c, s, act({ type: 'set_setting', setting: 'min_net_flip', value: 70 }));
+  assert.equal(min.label, 'Minimum profit per flip: €50 → €70');
+  assert.equal(min.agent, 'closer');
+  assert.match(checkAction(c, s, act({ type: 'set_setting', setting: 'messages_per_day', value: 900 })).why, /outside/);
+  assert.equal(checkAction(c, s, act({ type: 'set_setting', setting: 'sell_floor_pct', value: 85 })).label, 'Lowest selling price (share of your listed price): 90% → 85%');
+  assert.equal(checkAction(c, s, act({ type: 'set_setting', setting: 'autopilot_offers', value: 0 })).label, 'Offers go out by themselves: on → off');
+  assert.equal(checkAction(c, s, act({ type: 'pause_agent', agent: 'fixer' })).label, 'Paused Fixer');
+  assert.equal(checkAction(c, s, act({ type: 'avoid', text: 'iPhone 11' })).ok, false, 'already an order');
+  assert.equal(checkAction(c, s, act({ type: 'focus', keyword: 'macbook' })).ok, false, 'no search to focus on');
+  assert.equal(checkAction(c, s, act({ type: 'focus', keyword: 'switch' })).ok, true);
+  assert.equal(checkAction(c, s, act({ type: 'unavoid', text: 'iphone 11' })).op.kind, 'order_remove');
+  assert.deepEqual(inverse(min.op), { kind: 'setting', key: 'min_net_flip', value: 50, prev: 70 });
+});
+
+// A stand-in for Supabase: records every query, answers from `answer(query)`.
+function fakeDb(answer, queries) {
+  return {
+    from(table) {
+      const q = { table, op: 'select', sel: null, body: null, filters: [], single: false };
+      queries.push(q);
+      const b = new Proxy({}, {
+        get(_, prop) {
+          if (prop === 'then') return (ok, ko) => Promise.resolve().then(() => ({ data: answer(q) ?? null, error: null })).then(ok, ko);
+          return (...args) => {
+            if (prop === 'select' && q.op === 'select') q.sel = args[0];
+            else if (['insert', 'update', 'upsert', 'delete'].includes(prop)) { q.op = prop; q.body = args[0]; }
+            else if (prop === 'single' || prop === 'maybeSingle') q.single = true;
+            else if (prop !== 'select') q.filters.push([prop, ...args]);
+            return b;
+          };
+        },
+      });
+      return b;
+    },
+  };
+}
+
+function chatCtx(c, { stored = [] } = {}) {
+  const queries = [];
+  let nextId = 100;
+  const answer = (q) => {
+    if (q.table === 'compusam_chat' && q.op === 'insert') { const row = { id: nextId++, created_at: new Date().toISOString(), ...q.body }; stored.push(row); return row; }
+    if (q.table === 'compusam_chat' && q.op === 'select' && q.single) return stored.find(r => q.filters.some(([p, k, v]) => p === 'eq' && k === 'id' && v === r.id)) || null;
+    if (q.table === 'compusam_searches' && q.op === 'insert') return { id: 'new-search' };
+    if (q.table === 'compusam_searches' && q.op === 'select') return searches();
+    if (q.table === 'compusam_agent_status' && q.single) return { stats: { ai_month: new Date().toISOString().slice(0, 7), ai_usd: 0.4 } };
+    return [];
+  };
+  const ctx = { db: fakeDb(answer, queries), company: async () => c, log: async () => {}, count: async () => 0, todayStartIso: () => new Date(Date.now() - 3600000).toISOString() };
+  return { ctx, queries, stored };
+}
+
+test('team chat: the right employee answers, orders are carried out and can be undone', async () => {
+  const c = company();
+  const { ctx, queries, stored } = chatCtx(c);
+  let asked = null;
+  const ask = async (req) => {
+    asked = req;
+    return {
+      cost: 0.0012,
+      out: {
+        replies: [{ agent: 'scout', text: 'On it: I’ll look for Steam Decks.' }, { agent: 'closer', text: 'And €70 minimum from now on.' }],
+        actions: [act({ type: 'add_search', keyword: 'steam deck oled', max_price: 380 }), act({ type: 'set_setting', setting: 'min_net_flip', value: 70 }), act({ type: 'set_setting', setting: 'max_buy_price', value: 99999 })],
+      },
+    };
+  };
+  const r = await teamChat(ctx, 'o1', 'Look for Steam Deck OLED under 380 and raise the minimum profit to 70', { ask, ready: () => true });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.messages.map(m => m.author), ['you', 'scout', 'closer']);
+  assert.equal(r.messages[1].cost_usd, 0.0012, 'the cost is stored once, on the first reply');
+  const applied = r.messages[2].data.applied;
+  assert.deepEqual(applied.map(a => a.ok), [true, true, false]);
+  assert.match(applied[2].label, /^Couldn’t do that: €99,999 is outside/);
+  assert.match(asked.userText, /TEAM SNAPSHOT[\s\S]*HOUSE RULES: minimum profit €50[\s\S]*THE OWNER'S NEW MESSAGE\nLook for Steam Deck/);
+  assert.equal(c.min_net_flip, 70);
+  const added = queries.find(q => q.table === 'compusam_searches' && q.op === 'insert');
+  assert.deepEqual(added.body, { owner_id: 'o1', keyword: 'steam deck oled', kind: 'flip', max_price: 380, min_price: null, active: true });
+  assert.deepEqual(c.orders.added_searches.map(s => s.keyword), ['steam deck oled'], 'so Scout can report back what it finds');
+
+  const u = await undoOrder(ctx, 'o1', r.messages[2].id, 1);
+  assert.equal(u.ok, true);
+  assert.equal(c.min_net_flip, 50, 'back to what it was');
+  assert.equal(u.messages[0].text, '↩ Undone: Minimum profit per flip: €50 → €70');
+  assert.equal((await undoOrder(ctx, 'o1', r.messages[2].id, 2)).ok, false, 'nothing to undo on a failed order');
+  assert.ok(stored.length >= 4);
+});
+
+test('team chat: no AI key, or the month’s AI credit used up → the Ledger says so, no AI call', async () => {
+  const c = company();
+  let called = false;
+  const ask = async () => { called = true; return { cost: 0, out: null }; };
+  const noKey = await teamChat(chatCtx(c).ctx, 'o1', 'how is it going?', { ask, ready: () => false });
+  assert.match(noKey.messages[1].text, /AI key/);
+  const { ctx } = chatCtx(c, { stored: [] });
+  ctx.db = fakeDb((q) => {
+    if (q.table === 'compusam_chat' && q.op === 'insert') return { id: 1, ...q.body };
+    if (q.table === 'compusam_chat' && q.sel === 'cost_usd') return [{ cost_usd: 1.0 }];
+    if (q.table === 'compusam_agent_status') return { stats: { ai_month: new Date().toISOString().slice(0, 7), ai_usd: 4.2 } };
+    return [];
+  }, []);
+  const broke = await teamChat(ctx, 'o1', 'how is it going?', { ask, ready: () => true });
+  assert.match(broke.messages[1].text, /AI credit is used up \(\$5\.20 of \$5\)/);
+  assert.equal(called, false);
+});
+
+test('team chat: the evening wrap-up, once a day from 21:00', async () => {
+  const c = company();
+  const posted = [];
+  const ctx = {
+    db: fakeDb((q) => {
+      if (q.table === 'compusam_chat' && q.op === 'insert') { posted.push(q.body); return { id: 1, ...q.body }; }
+      if (q.table === 'compusam_agent_status' && !q.single) return [{ agent: 'scout', stats: { new_today: 1047 } }, { agent: 'appraiser', stats: { worth_it_today: 92 } }, { agent: 'closer', stats: { offers_sent_today: 7, negotiating: 3 } }];
+      if (q.table === 'compusam_agent_status') return { stats: { ai_month: new Date().toISOString().slice(0, 7), ai_usd: 0.42 } };
+      if (q.table === 'compusam_appraisals') return [{ notes: ['🔤 Misspelled', '💎 Seller'] }, { notes: ['🔤 Misspelled'] }];
+      if (q.table === 'compusam_decisions') return [{ title: 'iPhone 16', expected_net: 253 }];
+      return [];
+    }, []),
+    count: async (table) => (table === 'compusam_listings' ? 4 : 0),
+    todayStartIso: () => '2026-12-14T23:00:00.000Z',
+  };
+  assert.equal(await dailyWrapUp(ctx, c, new Date('2026-12-15T18:30:00Z')), false, '19:30 in Madrid: not yet');
+  assert.equal(await dailyWrapUp(ctx, c, new Date('2026-12-15T20:05:00Z')), true);
+  const text = posted[0].text;
+  assert.match(text, /1,047 new listings seen, 92 worth it, 7 offers sent \(limit 100\), 3 talking/);
+  assert.match(text, /Hidden gems found: 2 misspelled ads, 1 seller who may not know the value/);
+  assert.match(text, /Skipped 4 listings because of your “avoid” orders/);
+  assert.match(text, /Best on your desk: “iPhone 16” \+€253/);
+  assert.deepEqual(posted[0].data, { kind: 'wrapup', day: '2026-12-14' });
+});
+
+// ─── The Closer with gems ───────────────────────────────────
+async function withWallapop(route, fn) {
+  const realFetch = globalThis.fetch;
+  const saved = { ...wallapopConfig };
+  Object.assign(wallapopConfig, { retries: 0, backoffMs: 1, timeoutMs: 500 });
+  resetWallapop();
+  globalThis.fetch = async (url) => route(String(url));
+  try { return await fn(); } finally { globalThis.fetch = realFetch; Object.assign(wallapopConfig, saved); resetWallapop(); }
+}
+const itemPage = () => `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+  props: { pageProps: { item: { title: 'x', flags: { reserved: false, sold: false, expired: false } }, itemSeller: {} } },
+})}</script></html>`;
+
+test('closer: a price typo is offered at the asking price and comes to you; an "avoid" order skips a deal', async () => {
+  const { closer } = await import('../compusam/agents/closer.js');
+  const ago = (min) => new Date(Date.now() - min * 60000).toISOString();
+  const mk = (id, title, price) => ({ id, url: `https://es.wallapop.com/item/${id}`, title, description: '', model: classify(title).model, condition: 'working',
+    product_type: classify(title).product_type, price, city: 'Madrid', lat: 40.42, lng: -3.70, shippable: true, allows_shipping: true, seller_id: `s-${id}`, listed_at: ago(300), status: 'shortlisted' });
+  const typo = mk('typo', 'iPhone 13 128GB', 45);
+  const eleven = mk('eleven', 'iPhone 11 64GB', 120);
+  const appraisal = (l, notes) => ({ listing_id: l.id, agent: 'appraiser', score: 300, expected_net: 300, offer_price: 40, walk_away_price: 300, resale_price: 380, costs: 17, comparables: 50, market_price: 400, confidence: 'high', notes, listing: l });
+  const candidates = [
+    appraisal(typo, ['⚠ HIGH RISK: only 11% of the usual price', '💥 Possible missing zero: €45 for a ~€400 item. If they meant €450: not worth it', '🔤 Misspelled “ipone”']),
+    appraisal(eleven, []),
+  ];
+  const queries = [], decided = [], queued = [], rejected = [];
+  const answer = (q) => {
+    if (q.table === 'compusam_appraisals' && q.op === 'select' && q.sel?.startsWith('*')) return candidates;
+    if (q.table === 'compusam_deals' && q.op === 'insert') return { id: `deal-${decided.length}` };
+    if (q.table === 'compusam_decisions' && q.op === 'update' && q.body.send_status === 'queued') queued.push(q);
+    return [];
+  };
+  const ctx = {
+    db: fakeDb(answer, queries), log: async () => {}, rejectListing: async (_o, id, why) => rejected.push([id, why]), updateDeal: async () => {},
+    decide: async (_o, d) => { decided.push(d); return { id: `card-${decided.length}` }; }, todayStartIso: () => ago(600), count: async () => 0,
+  };
+  const c = { owner_id: 'o1', messages_per_day: 100, max_stock_value: 2500, max_buy_price: 400, min_net_flip: 50, home_lat: 40.4168, home_lng: -3.7038, max_pickup_km: 30,
+    autopilot_offers: true, ext_live: true, ext_seen_at: new Date().toISOString(), orders: { avoid: [{ text: 'iphone 11' }] } };
+  await withWallapop(() => new Response(itemPage(), { status: 200 }), () => closer.run(ctx, c));
+  assert.deepEqual(rejected, [['eleven', 'you asked the team to avoid “iphone 11”']]);
+  assert.equal(decided.length, 1);
+  const card = decided[0];
+  assert.equal(card.payload.numbers.offer, 45, 'the asking price, not a haggle');
+  assert.equal(card.payload.typo, true);
+  assert.deepEqual(card.payload.gems, ['typo', 'misspelled']);
+  assert.match(card.payload.message, /45 € que pides/);
+  assert.equal(card.expectedNet, 318);
+  assert.equal(queued.length, 0, 'a price typo is never sent by itself');
+});
+
+test('appraiser: a misspelled ad from a seller who inherited it, seen by few, shows its gems and ranks higher', async () => {
+  const { shortlistIfProfitable } = await import('../compusam/agents/appraiser.js');
+  const page = `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+    props: { pageProps: { item: { title: 'ipone 13', views: 9, favorites: 0, flags: {}, condition: { value: 'good', text: 'En buen estado' },
+      description: { original: 'Era de mi padre, no sé mucho de móviles. Funciona bien.' }, characteristics: '' },
+    itemSeller: { stats: { counters: { reviews: 12 }, ratingAverage: 5 } } } },
+  })}</script></html>`;
+  const listing = { id: 'L1', url: 'https://es.wallapop.com/item/L1', title: 'ipone 13 128gb', description: 'Era de mi padre', price: 260, first_price: 300,
+    model: 'iphone 13', variant: 'iphone 13 128GB', product_type: 'iphone', condition: 'working', city: 'Madrid', lat: 40.42, lng: -3.70,
+    shippable: true, allows_shipping: true, seller_id: 'x', listed_at: new Date(Date.now() - 5 * 3600000).toISOString(), search_id: null };
+  const saved = [];
+  const ctx = { db: fakeDb((q) => { if (q.table === 'compusam_appraisals' && q.op === 'upsert') saved.push(q.body); return []; }, []), log: async () => {}, rejectListing: async () => {}, todayStartIso: () => new Date().toISOString() };
+  const c = { owner_id: 'o1', sell_costs: 12, pickup_cost: 5, ship_buy_cost: 5, max_buy_price: 400, home_lat: 40.4168, home_lng: -3.7038, max_pickup_km: 30, orders: {} };
+  const value = { market: 380, resale: 370, comparables: 40, confidence: 'high', liquidity: 'fast', daysToSell: 4, label: 'iphone 13 128GB' };
+  const deal = await withWallapop(() => new Response(page, { status: 200 }), () => shortlistIfProfitable(ctx, c, listing, { agent: 'appraiser', value, minNet: 50 }));
+  assert.ok(deal?.ok);
+  const notes = saved[0].notes;
+  assert.deepEqual(gemsOf(notes), ['misspelled', 'cut', 'clueless', 'quiet']);
+  assert.match(notes.find(n => n.startsWith('🔤')), /Misspelled “ipone”/);
+  assert.match(notes.find(n => n.startsWith('📉')), /Price cut from €300 to €260 \(−13%\)/);
+  assert.match(notes.find(n => n.startsWith('💎')), /era de mi padre/);
+  assert.match(notes.find(n => n.startsWith('👀')), /Only 9 views in 5 h/);
+  assert.equal(deal.offer, 220, 'a price cut of 10%+ opens 15% under asking');
+});

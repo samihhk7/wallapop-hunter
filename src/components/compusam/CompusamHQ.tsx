@@ -1,5 +1,5 @@
 // CompuSam HQ — the Empire, reimagined as a company. Your desk (decisions waiting
-// for a yes/no), the deals in flight, the team, and the house rules.
+// for a yes/no), the team chat, the deals in flight, the team, and the house rules.
 // Phase 1 messaging: approving a message copies it and opens the Wallapop listing,
 // so you press send from your own profile.
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -10,16 +10,17 @@ import {
   loadHQ, answerDecision, dealAction, changeOffer, updateCompany, addSearch, updateSearch, deleteSearch, takeOverChat, sendOwnReply,
   unqueueDecision, queueWait, madridDay, AGENT_NAMES, type HQData, type Decision, type Deal, type AgentStatus, type Company, type Search, type CsEvent,
 } from '../../lib/compusam';
+import TeamChat from './TeamChat';
 
 const AGENTS: Record<string, { role: string; color: string; job: string; stats: [string, string][] }> = {
-  scout:     { role: 'Searcher', color: '#8b7cf6', job: 'Runs your saved searches newest-first, around the clock. Searches that found deals this week come round up to 3× as often (about every 2 minutes), so good deals are seen minutes after they go up.', stats: [['new_today', 'new today'], ['searches', 'searches']] },
-  appraiser: { role: 'Scanner', color: '#5eb3f6', job: 'Values each listing against the same model, storage and condition — reserved ones count as real demand — and keeps the ones that clear your floor.', stats: [['appraised_today', 'valued today'], ['worth_it_today', 'worth it']] },
+  scout:     { role: 'Searcher', color: '#8b7cf6', job: 'Runs your saved searches newest-first, around the clock. Searches that found deals this week come round up to 3× as often (about every 2 minutes), so good deals are seen minutes after they go up. Also searches misspelled names (“ipone”, “airpod”, “nintendo swich”) that normal searches miss.', stats: [['new_today', 'new today'], ['searches', 'searches'], ['typo_searches', 'misspelling searches']] },
+  appraiser: { role: 'Scanner', color: '#5eb3f6', job: 'Values each listing against the same model, storage and condition, and keeps the ones that clear your floor. Hunts hidden gems from sellers who may not know the price: misspelled or vague titles (model only in the description), price typos, “it was my dad’s”, few views, price cuts, extras in the box. Those rank higher.', stats: [['appraised_today', 'valued today'], ['worth_it_today', 'worth it']] },
   fixer:     { role: 'Repair hunter', color: '#f5b14c', job: 'Broken listings with an easy fix and a known part price. No board work, no locked devices.', stats: [['broken_today', 'broken seen'], ['easy_repairs_today', 'easy repairs']] },
   closer:    { role: 'Negotiator', color: '#4ade80', job: 'Writes offers in Spanish, never above the walk-away price, freshest deals first. A deal posted minutes ago that still pays well at the asking price gets offered full price (🎯), so nobody beats you to it. Checks every offer is still for sale, and flags the same ad posted by several sellers. On autopilot clean offers go out by themselves, up to your daily limit of sent offers; risk-flagged ones come to you.', stats: [['offers_sent_today', 'sent today'], ['queued', 'queued to send'], ['negotiating', 'negotiating']] },
-  inbox:     { role: 'Chat manager', color: '#facc15', job: 'Runs your Wallapop inbox: answers sellers and buyers within your price limits, follows up when they go quiet, and sends you only what needs you.', stats: [['replied_today', 'replies today'], ['ai_usd', '$ AI this month (cap $5)']] },
+  inbox:     { role: 'Chat manager', color: '#facc15', job: 'Runs your Wallapop inbox: answers sellers and buyers within your price limits, follows up when they go quiet, and sends you only what needs you.', stats: [['replied_today', 'replies today'], ['ai_total_usd', '$ AI this month, with the team chat (cap $5)']] },
   dispatch:  { role: 'Logistics', color: '#2dd4bf', job: 'Groups pickups near each other in Madrid into one run, or tells you to buy with shipping instead.', stats: [['waiting', 'to group'], ['to_ship', 'to ship']] },
   lister:    { role: 'Seller', color: '#f472b6', job: 'Files what you buy in the Vault, writes the resale listing, and suggests a price drop when stock sits.', stats: [['listed', 'listed'], ['preparing', 'preparing']] },
-  ledger:    { role: 'CFO', color: '#cbd5e1', job: 'Profit against the goal, money tied up in stock, best earners. Morning summary at 07:30.', stats: [['profit', '€ this month'], ['pace', '€ pace']] },
+  ledger:    { role: 'CFO', color: '#cbd5e1', job: 'Profit against the goal, money tied up in stock, best earners. Morning summary at 07:30, and a wrap-up in the team chat at 21:00.', stats: [['profit', '€ this month'], ['pace', '€ pace']] },
 };
 
 const KIND_LABEL: Record<Decision['kind'], string> = {
@@ -44,7 +45,9 @@ const queuedToast = (wait: unknown) => typeof wait === 'string' && wait
   ? `Queued. Not yet: ${wait}. See “Sending queue” on your desk.`
   : 'Queued — your Chrome extension sends it in a minute or two';
 
-type Tab = 'desk' | 'deals' | 'team' | 'settings';
+type Tab = 'desk' | 'chat' | 'deals' | 'team' | 'settings';
+const TAB_LABEL: Record<Tab, string> = { desk: 'Your desk', chat: 'Team chat', deals: 'Deals', team: 'Team', settings: 'Settings' };
+const CHAT_SEEN = 'cs-chat-seen';
 
 interface Props { onBack: () => void; onOpenVault: () => void }
 
@@ -61,6 +64,13 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
     return () => { document.title = before; };
   }, []);
   const waiting = data?.decisions.length ?? 0;
+  // Team chat: messages from the team since you last looked
+  const [chatSeen, setChatSeen] = useState(() => localStorage.getItem(CHAT_SEEN) || '');
+  const lastChat = data?.chat.length ? data.chat[data.chat.length - 1].created_at : '';
+  useEffect(() => {
+    if (tab === 'chat' && lastChat && lastChat > chatSeen) { setChatSeen(lastChat); localStorage.setItem(CHAT_SEEN, lastChat); }
+  }, [tab, lastChat, chatSeen]);
+  const unread = tab === 'chat' ? 0 : (data?.chat ?? []).filter(m => m.author !== 'you' && m.created_at > chatSeen).length;
   useEffect(() => { document.title = `${waiting ? `(${waiting}) ` : ''}CompuSam HQ`; }, [waiting]);
   useEffect(() => {
     refresh();
@@ -176,10 +186,12 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
             <div className="font-display font-bold text-lg">CompuSam <span className="text-inksoft font-medium">HQ</span></div>
           </div>
           <nav aria-label="HQ sections" className="flex flex-wrap gap-1">
-            {(['desk', 'deals', 'team', 'settings'] as Tab[]).map(t => (
+            {(['desk', 'chat', 'deals', 'team', 'settings'] as Tab[]).map(t => (
               <button key={t} type="button" onClick={() => setTab(t)}
-                className={`px-3 py-2 rounded-lg text-sm min-h-[40px] ${tab === t ? 'bg-line text-ink font-semibold' : 'text-ink2 hover:bg-line/50'}`}>
-                {t === 'desk' ? `Your desk${data?.decisions.length ? ` (${data.decisions.length})` : ''}` : t[0].toUpperCase() + t.slice(1)}
+                className={`px-3 py-2 rounded-lg text-sm min-h-[40px] flex items-center gap-1.5 ${tab === t ? 'bg-line text-ink font-semibold' : 'text-ink2 hover:bg-line/50'}`}>
+                {t === 'chat' && <MessageSquare size={14} />}
+                {TAB_LABEL[t]}{t === 'desk' && data?.decisions.length ? ` (${data.decisions.length})` : ''}
+                {t === 'chat' && unread > 0 && <span aria-label={`${unread} new`} className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-void text-[11px] font-bold flex items-center justify-center">{unread}</span>}
               </button>
             ))}
             <button type="button" onClick={onOpenVault} className="px-3 py-2 rounded-lg text-sm min-h-[40px] text-ink2 hover:bg-line/50 flex items-center gap-1.5">
@@ -208,6 +220,7 @@ export default function CompusamHQ({ onBack, onOpenVault }: Props) {
           <>
             <GoalBar goal={goal} profit={profit} ledger={ledger} alive={alive} />
             {tab === 'desk' && <Desk data={data} agents={agentsByName} busy={busy} onAnswer={answer} onCopy={copy} onOwnOffer={ownOffer} onUnqueue={unqueue} />}
+            {tab === 'chat' && <TeamChat company={company} messages={data.chat} agents={agentsByName} look={AGENTS} onChanged={refresh} onToast={setToast} />}
             {tab === 'deals' && <Deals deals={data.deals} busy={busy} onAct={act} />}
             {tab === 'team' && <Team agents={agentsByName} paused={paused} onToggle={togglePause} />}
             {tab === 'settings' && <Settings company={company} searches={data.searches} onSaved={refresh} />}
@@ -256,11 +269,12 @@ function GoalBar({ goal, profit, ledger, alive }: { goal: number; profit: number
 }
 
 // ─── Desk ───────────────────────────────────────────────────
-type DeskFilter = 'all' | 'offers' | 'chats' | 'other' | 'failed';
+type DeskFilter = 'all' | 'offers' | 'gems' | 'chats' | 'other' | 'failed';
 type DeskSort = 'best' | 'newest' | 'fresh';
 const DESK_FILTERS: [DeskFilter, string, (d: Decision) => boolean][] = [
   ['all', 'All', () => true],
   ['offers', 'Offers', d => d.kind === 'buy' || d.kind === 'repair'],
+  ['gems', '💎 Hidden gems', d => (d.payload?.gems ?? []).length > 0],
   ['chats', 'Chats', d => d.kind === 'chat' || d.kind === 'reply'],
   ['other', 'Pickups & listings', d => ['pickup_run', 'ship', 'list', 'reprice'].includes(d.kind)],
   ['failed', 'Didn’t send', d => d.send_status === 'failed'],
@@ -269,7 +283,8 @@ const DESK_SORTS: [DeskSort, string][] = [['best', 'Best first'], ['newest', 'Ne
 const minutesSince = (iso?: string | null) => (iso ? (Date.now() - new Date(iso).getTime()) / 60000 : Infinity);
 // Same weighting as the Closer: profit, boosted when the listing went up recently
 const freshness = (min: number) => (min < 30 ? 1.5 : min < 120 ? 1.25 : min < 720 ? 1 : 0.8);
-const worth = (d: Decision) => (Number(d.expected_net) || 0) * freshness(minutesSince(d.payload?.listing?.listed_at ?? d.created_at));
+// A possible price typo is a long shot (the seller will likely correct it): it counts for less
+const worth = (d: Decision) => (Number(d.expected_net) || 0) * freshness(minutesSince(d.payload?.listing?.listed_at ?? d.created_at)) * (d.payload?.typo ? 0.3 : 1);
 const SORTERS: Record<DeskSort, (a: Decision, b: Decision) => number> = {
   best: (a, b) => worth(b) - worth(a),
   newest: (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
@@ -455,6 +470,18 @@ function SendQueue({ company, queue, sentRecent, busy, onUnqueue }: { company: C
   );
 }
 
+// Hidden gems: why this deal may be better than it looks (server/compusam/valuation.js)
+const GEM_BADGE: Record<string, [string, string]> = {
+  misspelled: ['🔤 Misspelled ad', 'The product name is misspelled, so buyers searching the usual name may never see it'],
+  vague: ['🔎 Vague title', 'The title doesn’t name the model; the description does. Few buyers will find it'],
+  typo: ['💥 Price typo?', 'The price looks like a typo. Offered at the asking price; never sent by itself'],
+  clueless: ['💎 Seller may not know its value', 'The description suggests the seller doesn’t know what it’s worth (e.g. it was someone else’s)'],
+  quiet: ['👀 Few views', 'Few people have seen it, so few competing buyers'],
+  hot: ['🔥 Going fast', 'Many people saved it already: it will go soon'],
+  cut: ['📉 Price cut', 'The seller has already lowered the price: they want it gone'],
+  extras: ['🎁 Extras', 'Comes with extras that resell too'],
+};
+
 function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; busy: boolean; onAnswer: (d: Decision, a: Answer) => void; onCopy: (t?: string) => void; onOwnOffer: (d: Decision) => void }) {
   const p = d.payload ?? {};
   const n = p.numbers ?? {};
@@ -462,11 +489,11 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
     buy: `Copy & open chat · ${euro(n.offer)}`, repair: `Copy & open chat · ${euro(n.offer)}`, reply: 'Copy & open chat', pickup_run: 'Book the run',
     ship: 'Copy & open chat', list: 'I’ve listed it', reprice: `Dropped to ${euro(p.to)}`, chat: p.message ? 'I replied myself' : 'Done',
   }[d.kind];
-  const net = d.expected_net != null ? (d.kind === 'pickup_run' ? `saves ~${euro(d.expected_net)}` : `+${euro(d.expected_net)} net`) : null;
+  const net = d.expected_net != null ? (d.kind === 'pickup_run' ? `saves ~${euro(d.expected_net)}` : p.typo ? `+${euro(d.expected_net)} if the price is real` : `+${euro(d.expected_net)} net`) : null;
   const isOffer = d.kind === 'buy' || d.kind === 'repair';
   // How far under the going price it's listed, and what's left if the seller won't come down
   const under = isOffer && n.market && n.asking ? Math.round((1 - Number(n.asking) / Number(n.market)) * 100) : null;
-  const atAsking = isOffer && !p.snipe && n.asking != null && n.resale != null && n.costs != null ? Math.round(Number(n.resale) - Number(n.costs) - Number(n.asking)) : null;
+  const atAsking = isOffer && !p.snipe && !p.typo && n.asking != null && n.resale != null && n.costs != null ? Math.round(Number(n.resale) - Number(n.costs) - Number(n.asking)) : null;
   return (
     <article className={`rounded-2xl bg-panel border border-line p-4 sm:p-5 flex flex-col gap-3 ${busy ? 'opacity-60' : ''}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -481,6 +508,9 @@ function DecisionCard({ d, busy, onAnswer, onCopy, onOwnOffer }: { d: Decision; 
         ) : <span className="text-sm text-inksoft">{ago(d.created_at)}</span>}
         {p.snipe && <span title="Posted minutes ago and still well worth it at the asking price: offering full price so nobody beats you to it" className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-green-400/15 text-green-300 border border-green-700">🎯 Full-price snipe</span>}
         {under != null && under >= 10 && <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-line text-ink2">{under}% under market</span>}
+        {(p.gems ?? []).map(g => GEM_BADGE[g] && (
+          <span key={g} title={GEM_BADGE[g][1]} className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${g === 'typo' ? 'bg-amber-400/15 text-amber-200 border-amber-700' : 'bg-accent/15 text-accent-light border-accent/40'}`}>{GEM_BADGE[g][0]}</span>
+        ))}
         {net && <span className="ml-auto font-display font-bold text-lg text-green-400">{net}</span>}
       </div>
       <div className="flex gap-3">

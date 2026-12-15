@@ -1,7 +1,7 @@
 // Turning Wallapop results into rows, and finding comparable listings to price
 // against. Shared by Scout, Appraiser and Fixer.
 import { scrapeWallapop, fetchWallapopItemPage } from '../wallapop.js';
-import { productTypeOf, modelAndVariant, isBroken, marketValue, damageIn, redFlag } from './valuation.js';
+import { productTypeOf, modelAndVariant, isBroken, marketValue, damageIn, redFlag, modelFromDescription, withSpecsFrom } from './valuation.js';
 import { must } from './context.js';
 
 const parsePrice = (p) => typeof p === 'number' ? p : parseFloat(String(p || '').replace(/[^0-9,.]/g, '').replace(',', '.')) || 0;
@@ -17,13 +17,18 @@ export function isServiceable(item) {
   return !OFF_MAINLAND.test(loc.region || '');
 }
 
-// What the listing is comes from its TITLE (never the search that found it); its
-// condition from the title AND the description ("pantalla rota" is often only in
-// the description).
+// What the listing is comes from its TITLE (never the search that found it), with
+// misspellings read as the real name; its condition from the title AND the
+// description ("pantalla rota" is often only in the description). Two exceptions,
+// both from the description: a vague title ("Móvil Apple") whose description names
+// exactly one model, and the exact storage or chip when the title leaves it out.
 // 'flagged' = locked, fake or a wanted ad: never a candidate, never a comparable.
 export function classify(title, description = '') {
-  const type = productTypeOf(title);
-  const { model, variant } = modelAndVariant(title, type);
+  let type = productTypeOf(title);
+  let { model, variant } = modelAndVariant(title, type);
+  const hidden = type === 'generic' ? modelFromDescription(title, description) : null;
+  if (hidden) ({ type, model, variant } = hidden);
+  else ({ model, variant } = withSpecsFrom(description, { title, type, model, variant }));
   if (redFlag(title, description)) return { product_type: type, model, variant, condition: 'flagged' };
   const broken = isBroken(title) || damageIn(description).broken;
   return { product_type: type, model, variant, condition: broken ? 'broken' : 'working' };
@@ -125,7 +130,7 @@ export async function saveListings(ctx, ownerId, rows) {
   if (rows.length === 0) return { inserted: 0, known: 0, dropped: [] };
   const ids = rows.map(r => r.wallapop_id);
   const existing = must(await ctx.db.from('compusam_listings')
-    .select('id, wallapop_id, price, status, reject_reason')
+    .select('id, wallapop_id, price, first_price, status, reject_reason')
     .eq('owner_id', ownerId).in('wallapop_id', ids), 'load known listings') || [];
   const known = new Map(existing.map(e => [e.wallapop_id, e]));
   const fresh = rows.filter(r => !known.has(r.wallapop_id));
@@ -141,6 +146,8 @@ export async function saveListings(ctx, ownerId, rows) {
     const patch = { last_seen_at: now, is_reserved: r.is_reserved };
     if (r.price > 0 && r.price !== Number(k.price)) {
       patch.price = r.price;
+      // Remember the first price seen: a seller who keeps cutting wants it gone
+      if (r.price < Number(k.price) && k.first_price == null) patch.first_price = Number(k.price);
       // A price drop can turn a "too expensive" listing into a deal: look again
       if (r.price < Number(k.price) && k.status === 'rejected' && /asking|margin|net/.test(k.reject_reason || '')) {
         patch.status = 'new';

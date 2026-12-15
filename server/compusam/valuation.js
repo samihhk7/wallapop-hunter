@@ -9,8 +9,43 @@
 const W = 'a-z0-9áéíóúüñ';
 const word = (s) => new RegExp(`(?:^|[^${W}])(?:${s})(?=$|[^${W}])`, 'i');
 
+// ─── Misspelled names ────────────────────────────────────────
+// "ipone 13", "airpod pro", "mac book air", "nintendo swich", "play 5": buyers who
+// search the usual name may never see these ads, and a seller who misspells the
+// product often doesn't know what it's worth either. Read them as the real thing.
+const TYPOS = [
+  [/\b(?:i[\s-]phone|ipone|iphon|iphome|iphoen|ihpone|ipohne|iphnoe|ifone|aifon|aiphone|iphonee)\b/gi, 'iphone'],
+  [/\bmacbookpro\b/gi, 'macbook pro'],
+  [/\bmacbookair\b/gi, 'macbook air'],
+  [/\b(?:mac[\s-]book|macbok|mackbook|makbook|macbuk|macboock|mcbook)\b/gi, 'macbook'],
+  [/\b(?:airpod|air[\s-]pods?|airpots|airpos|aipods|airpds|arpods|airpodss)\b/gi, 'airpods'],
+  [/\bi[\s-]pad\b/gi, 'ipad'],
+  [/\b(?:swich|swicht|switc|swith|switsh|swicth)\b/gi, 'switch'],
+  [/\b(?:nintento|nitendo|nintedo|nintend)\b/gi, 'nintendo'],
+  [/\b(?:play\s?5|ps\s5|pley\s?5|plei\s?5)\b/gi, 'ps5'],
+  [/\b(?:playstaion|plastation|playstacion|plasytation|playsation|plays\s+station|pley\s*station)\b/gi, 'playstation'],
+  [/\b(?:stem\s+deck|steam\s+dek|steamdek|steam\s+deak)\b/gi, 'steam deck'],
+  [/\b(?:think\s+pad|thinpad|tinkpad)\b/gi, 'thinkpad'],
+];
+export function fixTypos(text) {
+  let t = String(text || '');
+  for (const [re, fix] of TYPOS) t = t.replace(re, fix);
+  return t;
+}
+// The misspelled name in a title ("ipone"), or null when it uses the usual name
+export function misspelling(title) {
+  const t = String(title || '');
+  for (const [re, fix] of TYPOS) {
+    re.lastIndex = 0;
+    const m = re.exec(t);
+    re.lastIndex = 0;
+    if (m && !/macbook (pro|air)/.test(fix) && !t.toLowerCase().includes(fix)) return m[0].trim();
+  }
+  return null;
+}
+
 export function productTypeOf(text) {
-  const t = (text || '').toLowerCase();
+  const t = fixTypos(text).toLowerCase();
   if (/iphone/.test(t)) return 'iphone';
   if (/macbook/.test(t)) return 'macbook';
   if (/ipad/.test(t)) return 'ipad';
@@ -71,7 +106,7 @@ const DESCRIBED = {
 export function notTheDevice(title, type) {
   const at = MENTIONS[type];
   if (!at) return false;
-  const t = fold(title);
+  const t = fold(fixTypos(title));
   const m = at.exec(t);
   if (!m) return false;
   const lead = t.slice(0, m.index)
@@ -90,7 +125,7 @@ export function notTheDevice(title, type) {
 // model: the coarse group ("iphone 13"); variant: the fine one ("iphone 13 128GB").
 // Either is null when the title doesn't say, or the listing isn't the device itself.
 export function modelAndVariant(title, type = productTypeOf(title)) {
-  const t = (title || '').toLowerCase().replace(/\s+/g, ' ');
+  const t = fixTypos(title).toLowerCase().replace(/\s+/g, ' ');
   let model = null, variant = null;
   if (MENTIONS[type] && !MENTIONS[type].test(t)) return { model, variant };
   if (notTheDevice(title, type)) return { model, variant };
@@ -288,3 +323,183 @@ export function dealScore({ expectedNet, buyPrice, daysToSell = 9, confidence = 
   const trust = confidence === 'high' ? 1.1 : confidence === 'low' ? 0.7 : 1;
   return Math.round(expectedNet * Math.sqrt(speed) * (0.8 + Math.min(roi, 1)) * trust);
 }
+
+// ═══ Hidden gems: ads whose seller may not know what it's worth ═══════════
+// The best deals on Wallapop come from people who don't know the price: a vague
+// or misspelled title nobody finds, a typo in the price, "it was my dad's". The
+// detectors below read those signals; the Appraiser turns them into notes (each
+// starting with its emoji) and ranks the deal higher.
+
+// ─── Vague titles ────────────────────────────────────────────
+// "Móvil Apple", "Portátil Apple 13 pulgadas", "Consola Sony": the model is only
+// in the description (or Wallapop's own fields), so buyers searching the model
+// never see it. When that text names exactly one model of the kind the title
+// describes, the listing is read as that model.
+const VAGUE = [
+  [/\b(movil|telefono|smartphone|celular)\b/, ['iphone']],
+  [/\b(portatil|ordenador|laptop|notebook)\b/, ['macbook', 'thinkpad']],
+  [/\b(tablet|tableta)\b/, ['ipad']],
+  [/\b(auriculares|cascos|earbuds)\b/, ['airpods']],
+  [/\b(consola|videoconsola)\b/, ['ps5', 'switch', 'steamdeck']],
+  [/\bapple\b/, ['iphone', 'macbook', 'ipad', 'airpods']],
+  [/\bsony\b/, ['ps5']],
+  [/\bnintendo\b/, ['switch']],
+  [/\blenovo\b/, ['thinkpad']],
+  [/\bvalve\b/, ['steamdeck']],
+];
+// A title naming some other product ("Apple Watch", "Samsung", "PS4") is about that
+const OTHER_PRODUCT = /\b(watch|reloj|tv|imac|mac\s*mini|mac\s*studio|homepod|pencil|teclado|raton|mouse|monitor|impresora|camara|altavoz|ipod|beats|xbox|ps[1-4]|playstation\s*[1-4]|wii|3ds|kindle|samsung|xiaomi|huawei|oppo|realme|pixel|motorola|nokia|honor|redmi|poco|oneplus|garmin|fitbit|television|mando|funda|cargador|cable)\b/;
+const DEVICE_WORD = /iphone|macbook|ipad|airpods|ps5|play\s*station\s*5|switch|steam\s*deck|thinkpad/g;
+// "compatible con iPhone 14", "funda para MacBook", "lo cambié por un iPhone 15"
+const NOT_ITSELF = /(compatible|para|funda|carcasa|cargador|cable|como|tipo|igual|similar|parecid[oa]|cambio|cambie|cambiado|vs|anterior|antes|tuve|tenia|mejor que|peor que|no es)\s+(\S+\s+){0,2}$/;
+const TOO_VAGUE = new Set(['ipad', 'macbook', 'macbook air', 'macbook pro', 'thinkpad']);
+export function isVagueTitle(title) {
+  const t = fold(title);
+  return productTypeOf(title) === 'generic' && !OTHER_PRODUCT.test(t) && VAGUE.some(([re]) => re.test(t));
+}
+// → { type, model, variant } or null
+export function modelFromDescription(title, description) {
+  if (!description || !isVagueTitle(title)) return null;
+  const families = new Set(VAGUE.filter(([re]) => re.test(fold(title))).flatMap(([, f]) => f));
+  const d = fold(fixTypos(description)).slice(0, 1500);
+  const found = new Map();
+  for (const m of d.matchAll(DEVICE_WORD)) {
+    if (NOT_ITSELF.test(d.slice(Math.max(0, m.index - 30), m.index))) continue;
+    let snippet = d.slice(m.index, m.index + 40).replace(/(\.\s|[;!?]).*$/, '');
+    if (/^switch/.test(snippet)) snippet = `nintendo ${snippet}`;
+    const type = productTypeOf(snippet);
+    if (!families.has(type)) continue;
+    const mv = modelAndVariant(snippet, type);
+    if (!mv.model || TOO_VAGUE.has(mv.model)) continue;
+    if (!found.get(mv.model)?.variant) found.set(mv.model, { type, ...mv });
+  }
+  return found.size === 1 ? [...found.values()][0] : null;
+}
+
+// ─── Specs only in the description ───────────────────────────
+// "iPhone 14 Pro" with "256 GB" only in the description, or "MacBook Pro" with
+// "M1 Pro, 14 pulgadas" below it: priced against those exact units, not the mix.
+const STORAGE_ALL = /(?:^|\D)(?:([12])\s*tb|(16|32|64|128|256|512)\s*gb)(?![a-z])/g;
+export function storageFromDescription(description) {
+  const found = new Set([...fold(description).matchAll(STORAGE_ALL)].map(m => (m[1] ? `${m[1]}TB` : `${m[2]}GB`)));
+  return found.size === 1 ? [...found][0] : null;
+}
+export function withSpecsFrom(description, { title, type, model, variant }) {
+  if (!model || variant || !description) return { model, variant };
+  if (['iphone', 'ipad', 'steamdeck'].includes(type)) {
+    const s = storageFromDescription(description);
+    return s ? { model, variant: `${model} ${s}` } : { model, variant };
+  }
+  if (type === 'macbook' && TOO_VAGUE.has(model)) {
+    const d = fold(description);
+    const chips = new Set([...d.matchAll(/\bm([1-4])(\s*(pro|max))?\b/g)].map(m => `m${m[1]}${m[3] ? ` ${m[3]}` : ''}`));
+    if (chips.size !== 1) return { model, variant };
+    const sizes = new Set([...d.matchAll(/\b(1[1-7])(?:[.,]\d)?\s*(?:"|''|”|pulgadas|pulg|inch)/g)].map(m => m[1]));
+    const more = modelAndVariant(`${title} ${[...chips][0]}${sizes.size === 1 ? ` ${[...sizes][0]}"` : ''}`, 'macbook');
+    return more.model ? more : { model, variant };
+  }
+  return { model, variant };
+}
+
+// ─── Price typos ─────────────────────────────────────────────
+// €45 for a €450 phone: the description often names the real price ("450€
+// negociables"), or the price is a tenth of the market (a missing zero). The
+// seller will probably correct it, but offering exactly what they ask costs one
+// message, so these come to you (never auto-sent) with the numbers both ways.
+// → { kind: 'description' | 'zero', real } or null
+const MONEY = /(\d{2,5})(?:[.,]\d{1,2})?\s*(?:€|eur\b|euros?\b)/gi;
+const NOT_THE_ASKING = /(cost[oó]|costaba|pagu[eé]|pagado|nuev[oa]s?\s+(vale|valen|cuesta|cuestan|sale)|vale\s+nuevo|en\s+tienda|pvp|precio\s+(original|de\s+compra|nuevo)|original(mente)?|compr[eé]|valorad[oa]|tasad[oa]|factura|ahorr|env[ií]o|gastos)\D{0,25}$/i;
+export function priceTypo({ asking, market, description }) {
+  if (!(asking > 0) || !(market > 0) || asking >= market * 0.5) return null;
+  const text = String(description || '');
+  for (const m of text.matchAll(MONEY)) {
+    const v = Number(m[1]);
+    if (v < asking * 2 || v < market * 0.5 || v > market * 1.6) continue;
+    if (NOT_THE_ASKING.test(text.slice(Math.max(0, m.index - 40), m.index))) continue;
+    return { kind: 'description', real: v };
+  }
+  if (asking * 10 >= market * 0.6 && asking * 10 <= market * 1.5) return { kind: 'zero', real: asking * 10 };
+  return null;
+}
+
+// ─── Sellers who may not know what it's worth ────────────────
+// Someone else's device ("era de mi padre", an inheritance, a present they never
+// used), a clear-out, or a seller who says they don't know the model or price.
+// → the words that gave it away, or null
+const CLUELESS = [
+  /era de mi (padre|madre|hij[oa]|marido|mujer|espos[oa]|abuel[oa]|herman[oa]|ti[oa]|novi[oa]|suegr[oa]|pareja)\b/,
+  /de (un|una|mi) familiar\b/,
+  /\b(herencia|heredad[oa]|herede)\b/,
+  /no se (mucho|nada|muy bien) de\b/,
+  /no entiendo (mucho |nada )?de\b/,
+  /no se (el modelo|que modelo|cuanto vale|lo que vale|que capacidad|cuantos gb|si es el)/,
+  /desconozco (el modelo|la capacidad|su valor|cuanto vale)/,
+  /me (lo|la) (regalaron|dieron)|me (lo |la )?han regalado|regalo (que )?no (lo |la )?uso/,
+  /limpieza de (armarios?|trastero|casa)|vaciando (el |la )?(piso|casa|trastero)|(cogiendo|lleno de) polvo|(guardad[oa]|olvidad[oa]) en (un|el) (cajon|armario)/,
+];
+export function sellerClue(description) {
+  const t = fold(description);
+  for (const re of CLUELESS) {
+    const m = re.exec(t);
+    if (m) return m[0];
+  }
+  return null;
+}
+
+// "Sin probar", "no sé si funciona", "tal cual": nobody knows if it works
+const UNTESTED = /sin probar|no (lo |la )?he probado|no se si funciona|no puedo probar|desconozco si funciona|\btal cual\b|no tengo (el )?cargador para probar/;
+const SEALED = /precintad|sin abrir|sin estrenar|a estrenar/;
+export function untested(description) {
+  const t = fold(description);
+  if (SEALED.test(t)) return null;
+  const m = UNTESTED.exec(t);
+  return m ? m[0] : null;
+}
+
+// ─── How many eyes are on it ─────────────────────────────────
+// Few views hours after posting: few competing buyers. Many saves fast: it'll go
+// soon, so it's offered first. → { hot | quiet, note } or null
+export function attention({ views, likes, listedAt, now = Date.now() }) {
+  const hours = listedAt ? (now - Date.parse(listedAt)) / 3600000 : NaN;
+  if (!(hours > 0)) return null;
+  const span = hours < 1 ? `${Math.max(1, Math.round(hours * 60))} min` : hours < 48 ? `${Math.round(hours)} h` : `${Math.round(hours / 24)} days`;
+  if (likes >= 5 && hours < 12) return { hot: true, note: `🔥 ${likes} people saved it in ${span}: it'll go fast` };
+  if (hours >= 3 && views < 40 && views / hours < 3) return { quiet: true, note: `👀 Only ${views} views in ${span}: few buyers have spotted it` };
+  return null;
+}
+
+// ─── Extras in the box ───────────────────────────────────────
+// "PS5 + 2 mandos + 4 juegos" priced like a bare console: the extras resell too.
+// Kept small (comparables already include some bundles). → { value, note } or null
+const NUM = { un: 1, una: 1, uno: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10 };
+const num = (s) => NUM[s] ?? Number(s);
+const listOf = (parts) => parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+export function extrasIn(text, type, resale) {
+  const t = fold(text);
+  const parts = [];
+  let value = 0;
+  if (type === 'ps5') {
+    const c = t.match(/\b(\d|dos|tres|cuatro)\s+(mandos|dualsense|controladores)\b/);
+    const n = c ? num(c[1]) - 1 : 0;
+    if (n > 0) { parts.push(`${n} extra controller${n > 1 ? 's' : ''}`); value += 15 * n; }
+  }
+  if (type === 'switch' && /mando pro|pro controller|mando nintendo pro/.test(t)) { parts.push('a Pro Controller'); value += 20; }
+  if (type === 'ps5' || type === 'switch') {
+    const g = t.match(/\b(\d{1,2}|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s+(juegos|videojuegos)\b/);
+    const n = g ? num(g[1]) : 0;
+    if (n > 0) { parts.push(`${n} game${n > 1 ? 's' : ''}`); value += 4 * Math.min(n, 5); }
+  }
+  if (['iphone', 'ipad', 'macbook', 'airpods'].includes(type) && /apple\s*care/.test(t) && !/(sin|no tiene|no incluye)\s+apple\s*care/.test(t)) {
+    parts.push('AppleCare');
+    value += Math.round(resale * 0.04);
+  }
+  if (!parts.length) return null;
+  value = Math.min(value, Math.round(resale * 0.15));
+  return { value, note: `🎁 Comes with ${listOf(parts)}: about +€${value} resale` };
+}
+
+// The emoji a note starts with says what kind of gem it is. Gems rank higher.
+export const GEMS = { '🔤': 'misspelled', '🔎': 'vague', '💥': 'typo', '💎': 'clueless', '👀': 'quiet', '🔥': 'hot', '📉': 'cut', '🎁': 'extras' };
+const GEM_BOOST = { misspelled: 1.1, vague: 1.1, clueless: 1.15, quiet: 1.1, hot: 1.1, cut: 1.05 };
+export const gemsOf = (notes) => [...new Set((notes || []).map(n => GEMS[[...String(n)][0]]).filter(Boolean))];
+export const gemBoost = (gems) => Math.min(1.4, gems.reduce((f, g) => f * (GEM_BOOST[g] || 1), 1));

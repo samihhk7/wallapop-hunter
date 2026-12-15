@@ -36,6 +36,27 @@ export interface Company {
   sell_floor_pct?: number;        // selling: lowest price as a share of the listed price
   ext_seen_at?: string | null;    // the Chrome extension last checked in
   ext_live?: boolean;             // …sending for real (not dry run)
+  orders?: Orders;                // standing orders from the team chat
+}
+
+// Standing orders given in the team chat (server/compusam/orders.js)
+export interface OrderItem { text: string; at?: string }
+export interface Orders {
+  avoid?: OrderItem[];            // listings that mention it are skipped
+  inbox?: OrderItem[];            // the Inbox keeps these in mind
+  focus?: OrderItem[];            // matching searches scanned twice as often
+  added_searches?: { id: string; keyword: string; at?: string }[];
+}
+
+// The team chat: you and the employees
+export interface AppliedOrder { ok: boolean; agent: string; label: string; undone?: boolean }
+export interface ChatMessage {
+  id: number;
+  author: string;                 // 'you' or an employee
+  text: string;
+  data: { applied?: AppliedOrder[]; kind?: string } | null;
+  cost_usd: number;
+  created_at: string;
 }
 
 export interface Numbers { asking?: number; offer?: number; walk_away?: number; resale?: number; costs?: number; net?: number; comparables?: number; market?: number }
@@ -67,6 +88,8 @@ export interface DecisionPayload {
   warnings?: string[];
   custom_offer?: boolean;
   snipe?: boolean;          // offered the full asking price to win a fresh deal
+  typo?: boolean;           // a possible price typo: offered the asking price, never auto-sent
+  gems?: string[];          // hidden-gem signals: misspelled, vague, typo, clueless, quiet, hot, cut, extras
   // chat cards
   conv_hash?: string;
   side?: 'buying' | 'selling';
@@ -131,6 +154,7 @@ export interface HQData {
   agents: AgentStatus[];
   events: CsEvent[];
   searches: Search[];
+  chat: ChatMessage[];                                 // team chat, oldest first
 }
 
 async function userId(): Promise<string | null> {
@@ -140,7 +164,7 @@ async function userId(): Promise<string | null> {
 
 export async function loadHQ(): Promise<HQData> {
   const uid = await userId();
-  if (!uid) return { company: null, decisions: [], queue: [], sentRecent: [], deals: [], agents: [], events: [], searches: [] };
+  if (!uid) return { company: null, decisions: [], queue: [], sentRecent: [], deals: [], agents: [], events: [], searches: [], chat: [] };
 
   const loaded = await supabase.from('compusam_company').select('*').maybeSingle();
   const companyError = loaded.error;
@@ -155,7 +179,7 @@ export async function loadHQ(): Promise<HQData> {
 
   const monthAgo = new Date(Date.now() - 30 * 86400000).toISOString();
   const dayAgo = new Date(Date.now() - 86400000).toISOString();
-  const [decisions, queue, sentRecent, deals, agents, events, searches] = await Promise.all([
+  const [decisions, queue, sentRecent, deals, agents, events, searches, chat] = await Promise.all([
     supabase.from('compusam_decisions').select('*').eq('status', 'pending').order('created_at', { ascending: false }).limit(60),
     supabase.from('compusam_decisions').select('*').eq('status', 'approved').eq('send_status', 'queued').order('decided_at', { ascending: true }).limit(40),
     supabase.from('compusam_decisions').select('kind, sent_at').eq('send_status', 'sent').gte('sent_at', dayAgo).limit(500),
@@ -164,8 +188,9 @@ export async function loadHQ(): Promise<HQData> {
     supabase.from('compusam_agent_status').select('*'),
     supabase.from('compusam_events').select('id, agent, message, created_at').order('created_at', { ascending: false }).limit(40),
     supabase.from('compusam_searches').select('*').order('kind').order('keyword'),
+    supabase.from('compusam_chat').select('*').order('created_at', { ascending: false }).limit(80),
   ]);
-  for (const [ctx, r] of [['loadDecisions', decisions], ['loadQueue', queue], ['loadSent', sentRecent], ['loadDeals', deals], ['loadAgents', agents], ['loadEvents', events], ['loadSearches', searches]] as const) {
+  for (const [ctx, r] of [['loadDecisions', decisions], ['loadQueue', queue], ['loadSent', sentRecent], ['loadDeals', deals], ['loadAgents', agents], ['loadEvents', events], ['loadSearches', searches], ['loadChat', chat]] as const) {
     if (r.error) reportDbError(ctx, r.error);
   }
   return {
@@ -177,6 +202,7 @@ export async function loadHQ(): Promise<HQData> {
     agents: (agents.data as AgentStatus[]) ?? [],
     events: (events.data as CsEvent[]) ?? [],
     searches: (searches.data as Search[]) ?? [],
+    chat: ((chat.data as ChatMessage[]) ?? []).reverse(),
   };
 }
 
@@ -225,6 +251,13 @@ export const sendOwnReply = (id: string, text: string) => callApi(`/api/compusam
 // Your own offer on a card — any amount, lower or higher than suggested
 export const changeOffer = (id: string, price: number) =>
   callApi(`/api/compusam/decisions/${id}/offer`, { price });
+
+// Team chat: write to the team (the right employee answers and carries out
+// orders); undo an order it carried out
+export const sendTeamChat = (text: string) =>
+  callApi('/api/compusam/chat', { text }) as Promise<{ ok: boolean; error?: string; messages?: ChatMessage[]; spend?: number }>;
+export const undoTeamOrder = (id: number, index: number) =>
+  callApi('/api/compusam/chat/undo', { id, index }) as Promise<{ ok: boolean; error?: string; messages?: ChatMessage[] }>;
 
 export const dealAction = (id: string, action: string, price?: number) =>
   callApi(`/api/compusam/deals/${id}`, { action, price });

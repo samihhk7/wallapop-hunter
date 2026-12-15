@@ -8,6 +8,7 @@ import { diagnose } from '../repairs.js';
 import { valueListing, reclassify } from '../listings.js';
 import { shortlistIfProfitable } from './appraiser.js';
 import { must } from '../context.js';
+import { avoidHit, avoidReason } from '../orders.js';
 
 const BATCH = 15;
 
@@ -25,6 +26,8 @@ export const fixer = {
     for (const stored of batch) {
       const listing = await reclassify(ctx, stored);
       if (isAccessoryListing(listing.title)) { await ctx.rejectListing(owner, listing.id, 'an accessory or part, not the device'); rejected++; continue; }
+      const avoided = avoidHit(company.orders, listing);
+      if (avoided) { await ctx.rejectListing(owner, listing.id, avoidReason(avoided)); rejected++; continue; }
       if (listing.condition !== 'broken') continue; // re-read as working: the Appraiser's
       const flag = redFlag(listing.title, listing.description);
       if (flag) { await ctx.rejectListing(owner, listing.id, flag); rejected++; continue; }

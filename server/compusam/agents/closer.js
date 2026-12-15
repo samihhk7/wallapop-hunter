@@ -7,6 +7,8 @@ import { logisticsFor } from '../routing.js';
 import { processDecision, extensionLive } from '../actions.js';
 import { classify, stillForSale, sameAdSellers, RING_SELLERS, ringWarning } from '../listings.js';
 import { must, agreedSpend } from '../context.js';
+import { gemsOf } from '../valuation.js';
+import { avoidHit, avoidReason } from '../orders.js';
 
 // Still the product it was valued as, under the current rules? (title AND
 // description: a flip must still read as a working unit)
@@ -205,19 +207,25 @@ export const closer = {
           await ctx.rejectListing(owner, l.id, 'not the product it was valued as (accessory or other model)');
           continue;
         }
+        const avoided = avoidHit(company.orders, l);
+        if (avoided) { await ctx.rejectListing(owner, l.id, avoidReason(avoided)); continue; }
         if (l.seller_id && contacted.has(l.seller_id)) continue;
         // Snipe: posted minutes ago and still well worth it at the full asking
         // price → offer what they ask, so nobody beats you to it
         const minutesOld = ageMinutes(l);
         const snipe = kind === 'buy' ? snipePrice({ asking: Number(l.price), resale: Number(a.resale_price), costs: Number(a.costs), minNet: company.min_net_flip, maxBuy: company.max_buy_price, minutesOld }) : null;
-        const offerPrice = snipe ? snipe.offer : Number(a.offer_price);
-        const expectedNet = snipe ? snipe.expectedNet : Number(a.expected_net);
+        // A possible price typo: offer exactly what they ask (haggling over a typo
+        // is pointless) and never auto-send it — it comes to you
+        const typo = kind === 'buy' && (a.notes || []).some(n => n.startsWith('💥'));
+        const full = snipe || (typo ? { offer: Number(l.price), expectedNet: Math.round(Number(a.resale_price) - Number(a.costs) - Number(l.price)) } : null);
+        const offerPrice = full ? full.offer : Number(a.offer_price);
+        const expectedNet = full ? full.expectedNet : Number(a.expected_net);
         if (committed + offerPrice > company.max_stock_value) {
           held = `Holding offers: €${Math.round(committed)} in agreed deals not sold yet (limit €${company.max_stock_value})`;
           break;
         }
         const warnings = (a.notes || []).filter(n => n.startsWith('⚠'));
-        let toQueue = autopilot && !warnings.length;
+        let toQueue = autopilot && !warnings.length && !typo;
         // No free spot: a deal posted in the last 90 minutes may take the place of a
         // card that has waited 3+ hours, or of a much weaker one (profit × freshness).
         let bump = null;
@@ -228,7 +236,7 @@ export const closer = {
             .select('id, deal_id, title, created_at, expected_net, listed_at:payload->listing->>listed_at, deal:compusam_deals(listing_id)')
             .eq('owner_id', owner).eq('status', 'pending').in('kind', OFFER_KINDS)
             .order('created_at', { ascending: true }).limit(60), 'load desk cards') || [];
-          bump = pickBump(deskCards, cardValue(expectedNet, l.listed_at), now);
+          bump = pickBump(deskCards, cardValue(expectedNet, l.listed_at) * (typo ? 0.3 : 1), now);
           if (!bump) continue;
           deskCards.splice(deskCards.indexOf(bump.card), 1);
         }
@@ -275,7 +283,7 @@ export const closer = {
           offer_price: offerPrice, walk_away_price: a.walk_away_price, resale_price: a.resale_price, expected_net: expectedNet,
         }).select().single(), 'create deal');
         must(await ctx.db.from('compusam_listings').update({ status: 'proposed' }).eq('id', l.id), 'mark proposed');
-        const message = snipe
+        const message = full
           ? snipeMessage({ id: l.id, title: l.title, offer: offerPrice, logistics: lg.mode, city: l.city })
           : firstOfferMessage({ id: l.id, title: l.title, offer: offerPrice, logistics: lg.mode, city: l.city, kind: kind === 'repair' ? 'repair' : 'flip' });
         const notes = [
@@ -290,6 +298,8 @@ export const closer = {
           warnings,
           message,
           ...(snipe ? { snipe: true } : {}),
+          ...(typo ? { typo: true } : {}),
+          gems: gemsOf(a.notes),
         };
         const card = await ctx.decide(owner, {
           kind, agent: a.agent === 'fixer' ? 'fixer' : 'closer', dealId: deal.id,
